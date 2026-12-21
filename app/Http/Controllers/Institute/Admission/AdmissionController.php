@@ -2651,10 +2651,13 @@ class AdmissionController extends Controller
             }
 
             $studentId = StudentIdService::generateStudentId($instituteId, $year);
+            $previousStudentId = $this->resolvePreviousStudentId($formData['previous_student_id'] ?? null, $instituteId);
             $student = Student::create([
                 'institute_id'        => $instituteId,
                 'academic_session_id' => $activeSession->id,
                 'student_uid'         => $studentId,
+                'previous_student_id' => $previousStudentId,
+                'is_previous_student' => $previousStudentId !== null,
                 'institute_form_no'   => $formData['institute_form_no']   ?? null,
                 'sr_no'               => $formData['sr_no']               ?? null,
                 'enrollment_no'       => $formData['enrollment_no']       ?? null,
@@ -2730,6 +2733,7 @@ class AdmissionController extends Controller
                 \Illuminate\Support\Facades\Storage::disk('public')->move($tempPath, $finalPath);
                 $student->update(['photo' => $finalPath]);
             }
+            $this->copyPreviousPhoto($student, $previousStudentId);
 
             // Subjects save
             StudentAcademicChangeService::syncSubjects(
@@ -3739,11 +3743,49 @@ class AdmissionController extends Controller
             ? $selectedIdentity->profile_snapshot
             : null;
 
+        $linkedAdmissions = $this->linkedAdmissionsFor($student);
+
         return view('institute.admission.profile', compact(
             'student', 'sessionIdentities', 'selectedSessionId', 'selectedIdentity',
             'selectedContext', 'feeSummary', 'academicChangeLogs', 'selectedSubjects',
-            'profileSnapshot', 'isCurrentSession'
+            'profileSnapshot', 'isCurrentSession', 'linkedAdmissions'
         ));
+    }
+
+    // Every admission of the same person, connected through previous_student_id (both directions,
+    // e.g. BA -> MA -> B.Ed). Empty when this student has no link. Honours the staff course restriction.
+    private function linkedAdmissionsFor(Student $student): \Illuminate\Support\Collection
+    {
+        $instituteId = (int) $student->institute_id;
+        $ids = [$student->id];
+
+        for ($i = 0; $i < 10; $i++) {
+            $found = Student::where('institute_id', $instituteId)
+                ->where(fn ($q) => $q->whereIn('id', $ids)->orWhereIn('previous_student_id', $ids))
+                ->get(['id', 'previous_student_id']);
+            $next = $found->pluck('id')
+                ->merge($found->pluck('previous_student_id')->filter())
+                ->unique()->values()->all();
+            if (count($next) === count($ids)) {
+                break;
+            }
+            $ids = $next;
+        }
+
+        if (count($ids) < 2) {
+            return collect();
+        }
+
+        $staff = $this->currentStaff();
+
+        return Student::with(['stream.course', 'session'])
+            ->where('institute_id', $instituteId)
+            ->whereIn('id', $ids)
+            ->when($staff?->hasRestrictedCourseAccess(), fn ($q) => $q->whereHas(
+                'stream', fn ($s) => $s->whereIn('course_id', $staff->allowedCourseIds() ?: [-1])
+            ))
+            ->orderBy('admission_date')->orderBy('id')
+            ->get();
     }
 
     // ─── Edit Student Profile ─────────────────────────────────────────
@@ -3828,16 +3870,25 @@ class AdmissionController extends Controller
         // Course / year-part / subjects / fee plan are admin-only changes: they re-price the
         // student's fees. Whatever a staff request submits for them is discarded and the
         // student's current values are kept (the edit form also locks these fields for staff).
+        // Exception: staff holding the separate 'student_edit_course' / 'student_edit_subjects'
+        // permissions (granted by the admin) may change course/year or subjects respectively.
+        // The fee plan stays admin-only either way.
         $isStaffRequest = auth()->guard('staff')->check();
+        $staffMember    = $isStaffRequest ? auth()->guard('staff')->user() : null;
+        $staffCanCourse   = (bool) $staffMember?->canEditStudentCourse();
+        $staffCanSubjects = (bool) $staffMember?->canEditStudentSubjects();
+        $staffEditsAcademics = $isStaffRequest && ($staffCanCourse || $staffCanSubjects);
         $staffLockedFields = [];
         if ($isStaffRequest) {
-            $request->merge([
-                'course_type_id'   => $student->course_type_id ?? $student->stream?->course?->course_type_id,
-                'course_stream_id' => $student->course_stream_id,
-                'course_part_id'   => $student->course_part_id,
-                'fee_plan_id'      => $student->fee_plan_id,
-            ]);
-            $request->request->remove('course_id');
+            $request->merge(['fee_plan_id' => $student->fee_plan_id]);
+            if (!$staffCanCourse) {
+                $request->merge([
+                    'course_type_id'   => $student->course_type_id ?? $student->stream?->course?->course_type_id,
+                    'course_stream_id' => $student->course_stream_id,
+                    'course_part_id'   => $student->course_part_id,
+                ]);
+                $request->request->remove('course_id');
+            }
 
             // Field-wise permissions: everything this staff member may not edit (the fee-driving
             // fields are always in that list) is dropped from the request, so the update below
@@ -3961,20 +4012,37 @@ class AdmissionController extends Controller
             ]);
         }
 
-        $subjectSelection = $isStaffRequest ? null : $this->normalizeSubjectSelection(
-            (int) $stream->id,
-            (int) $selectedPart->year_number,
-            $validated['selected_major_subjects'] ?? [],
-            $validated['selected_minor_subjects'] ?? [],
-            $validated['selected_subjects'] ?? []
-        );
+        if (!$isStaffRequest || $staffCanSubjects) {
+            $subjectSelection = $this->normalizeSubjectSelection(
+                (int) $stream->id,
+                (int) $selectedPart->year_number,
+                $validated['selected_major_subjects'] ?? [],
+                $validated['selected_minor_subjects'] ?? [],
+                $validated['selected_subjects'] ?? []
+            );
+        } elseif ($staffCanCourse) {
+            // Course-only permission: the student's current subjects are carried over and must
+            // still be valid for the new course/year, otherwise validation rejects the change.
+            $currentRows = $student->studentSubjects()
+                ->where('academic_session_id', $student->academic_session_id)
+                ->get();
+            $subjectSelection = $this->normalizeSubjectSelection(
+                (int) $stream->id,
+                (int) $selectedPart->year_number,
+                $currentRows->whereIn('subject_role', ['major', 'both'])->pluck('subject_id')->map(fn ($id) => (int) $id)->all(),
+                $currentRows->whereIn('subject_role', ['minor', 'optional'])->pluck('subject_id')->map(fn ($id) => (int) $id)->all(),
+                []
+            );
+        } else {
+            $subjectSelection = null;
+        }
 
         $oldSnapshot = StudentAcademicChangeService::buildSnapshot($student);
 
         // Name & Father Name are admin-only — staff can view but not change them (Mother Name follows the Parents permission).
         $trackedBefore = $this->trackedStudentFieldValues($student);
 
-        DB::transaction(function () use ($request, $validated, $student, $stream, $selectedPart, $subjectSelection, $oldSnapshot, $isStaffRequest, $staffLockedFields) {
+        DB::transaction(function () use ($request, $validated, $student, $stream, $selectedPart, $subjectSelection, $oldSnapshot, $isStaffRequest, $staffLockedFields, $staffCanCourse, $staffEditsAcademics) {
             $sessionId = (int) $student->academic_session_id;
             $oldYearNumber = (int) ($oldSnapshot['course_part_year'] ?? ($student->coursePart?->year_number ?? 1));
             $oldRoleMap = StudentAcademicChangeService::currentRoleMap($student, $sessionId, $oldYearNumber);
@@ -4051,9 +4119,11 @@ class AdmissionController extends Controller
             ];
 
             if ($isStaffRequest) {
-                $updateData['course_type_id']   = $student->course_type_id;
-                $updateData['course_stream_id'] = $student->course_stream_id;
-                $updateData['course_part_id']   = $student->course_part_id;
+                if (!$staffCanCourse) {
+                    $updateData['course_type_id']   = $student->course_type_id;
+                    $updateData['course_stream_id'] = $student->course_stream_id;
+                    $updateData['course_part_id']   = $student->course_part_id;
+                }
                 $updateData['fee_plan_id']      = $student->fee_plan_id;
 
                 foreach ($staffLockedFields as $lockedField) {
@@ -4111,7 +4181,7 @@ class AdmissionController extends Controller
 
             $student->load(['stream.course', 'coursePart', 'educationDetails']);
 
-            if ($isStaffRequest) {
+            if ($isStaffRequest && !$staffEditsAcademics) {
                 // Profile-only edit: no subject sync, no fee adjustment. Just refresh the
                 // identity snapshot with the current subjects.
                 StudentAcademicChangeService::syncCurrentIdentity(
@@ -4173,7 +4243,7 @@ class AdmissionController extends Controller
 
             StudentAcademicChangeService::syncCurrentIdentity($student, $finalSubjectIds);
 
-            StudentAcademicChangeService::createChangeLog(
+            $changeLog = StudentAcademicChangeService::createChangeLog(
                 $student,
                 $oldSnapshot,
                 $newSnapshot,
@@ -4182,6 +4252,22 @@ class AdmissionController extends Controller
                 $actorName,
                 'Course / subject correction from student edit form'
             );
+
+            // Central audit trail: who changed the student's course / subjects, and what the fee impact was.
+            if ($changeLog) {
+                AuditLogService::log($this->instituteId(), 'admission', 'student_academic_updated',
+                    'Student course / subjects updated.', $student, [
+                        'student_id'     => $student->id,
+                        'student_uid'    => $student->student_uid,
+                        'changed_by'     => $actorName,
+                        'actor_type'     => $actorType,
+                        'by_staff'       => $isStaffRequest,
+                        'change_log_id'  => $changeLog->id,
+                        'old_snapshot'   => $oldSnapshot,
+                        'new_snapshot'   => $newSnapshot,
+                        'fee_delta'      => (float) ($adjustment['delta'] ?? 0),
+                    ]);
+            }
         });
 
         $student->refresh();
@@ -4189,6 +4275,134 @@ class AdmissionController extends Controller
 
         return redirect()->route($this->admissionRoute('show'), $student->id)
             ->with('success', 'Student profile updated successfully!' . $this->duplicateOfficeNumberWarnings($student, $trackedBefore));
+    }
+
+    // ─── Existing-student lookup (re-admission: BA -> MA / B.Ed, drop-out returning) ───
+    // Returns personal details only — course, fee, session and office numbers are NOT copied;
+    // they belong to the new admission. Always scoped to the caller's institute.
+    public function existingStudentSearch(Request $request)
+    {
+        $instituteId = $this->instituteId();
+        $q = trim((string) $request->query('q', ''));
+
+        if (mb_strlen($q) < 3) {
+            return response()->json(['students' => []]);
+        }
+
+        $staff = $this->currentStaff();
+        $students = Student::with(['stream.course', 'session', 'educationDetails'])
+            ->where('institute_id', $instituteId)
+            ->when($staff?->hasRestrictedCourseAccess(), fn ($query) => $query->whereHas(
+                'stream', fn ($s) => $s->whereIn('course_id', $staff->allowedCourseIds() ?: [-1])
+            ))
+            ->where(function ($query) use ($q) {
+                $query->where('student_uid', $q)
+                    ->orWhere('enrollment_no', $q)
+                    ->orWhere('institute_form_no', $q)
+                    ->orWhere('uin_no', $q);
+            })
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+
+        $personalFields = [
+            'name', 'father_name', 'father_mobile', 'mother_name', 'dob', 'gender', 'mobile', 'email',
+            'guardian_mobile', 'religion', 'category', 'special_category', 'nationality', 'aadhar_no',
+            'apaar_no', 'marital_status', 'student_type',
+            'guardian_name', 'guardian_relation', 'mother_mobile', 'father_occupation', 'mother_occupation',
+            'perm_address', 'perm_village', 'perm_post', 'perm_thana', 'perm_district', 'perm_state', 'perm_pincode',
+            'comm_address', 'comm_city', 'comm_post', 'comm_thana', 'comm_district', 'comm_state', 'comm_pincode',
+        ];
+
+        return response()->json([
+            'students' => $students->map(function (Student $s) use ($personalFields) {
+                $data = [];
+                foreach ($personalFields as $field) {
+                    $value = $s->{$field};
+                    $data[$field] = $value instanceof \Carbon\CarbonInterface ? $value->format('Y-m-d') : $value;
+                }
+                $data['comm_same_as_perm'] = (bool) $s->comm_same_as_perm;
+
+                return [
+                    'id'            => $s->id,
+                    'student_uid'   => $s->student_uid,
+                    'enrollment_no' => $s->enrollment_no,
+                    'name'          => $s->name,
+                    'father_name'   => $s->father_name,
+                    'dob'           => $s->dob?->format('d M Y'),
+                    'mobile'        => $s->mobile,
+                    'course'        => trim(($s->stream?->course?->name ?? '') . ' ' . ($s->stream?->name ?? '')),
+                    'session'       => $s->session?->name,
+                    'status'        => $s->status,
+                    'photo_url'     => $s->photo ? \Illuminate\Support\Facades\Storage::url($s->photo) : null,
+                    'data'          => $data,
+                    'education'     => $s->educationDetails->map(fn ($e) => $e->only([
+                        'exam_name', 'institute_name', 'education_stream', 'board_university', 'roll_number',
+                        'passing_year', 'district', 'division', 'obtained_marks', 'max_marks', 'percentage',
+                    ]))->values(),
+                ];
+            })->values(),
+        ]);
+    }
+
+    // Outstanding fee due of the selected existing student and every admission linked to it
+    // (BA -> MA -> ...). Wallets stay separate per record; this is only a heads-up for staff.
+    public function existingStudentDue(Request $request)
+    {
+        $student = Student::where('institute_id', $this->instituteId())->findOrFail((int) $request->query('id'));
+        $this->ensureStaffCanAccessStudent($student);
+
+        $chain = $this->linkedAdmissionsFor($student);
+        if ($chain->isEmpty()) {
+            $chain = collect([$student->load(['stream.course', 'session'])]);
+        }
+
+        $items = $chain->map(function (Student $s) {
+            $due = round((float) WalletService::buildPendingRows($s, (int) $s->academic_session_id)->sum('pending'), 2);
+
+            return [
+                'student_uid' => $s->student_uid,
+                'course'      => trim(($s->stream?->course?->name ?? '') . ' ' . ($s->stream?->name ?? '')),
+                'session'     => $s->session?->name,
+                'status'      => $s->status,
+                'due'         => $due,
+            ];
+        })->filter(fn ($row) => $row['due'] > 0)->values();
+
+        return response()->json(['total' => round((float) $items->sum('due'), 2), 'items' => $items]);
+    }
+
+    // New admission linked to an existing student and no new photo uploaded: reuse the old photo
+    // (copied, so deleting one record's photo never breaks the other).
+    private function copyPreviousPhoto(Student $student, ?int $previousStudentId): void
+    {
+        if (!$previousStudentId || $student->photo) {
+            return;
+        }
+
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+        $src  = Student::where('institute_id', $student->institute_id)->whereKey($previousStudentId)->value('photo');
+        if (!$src || !$disk->exists($src)) {
+            return;
+        }
+
+        $ext  = preg_replace('/[^a-z0-9]/i', '', pathinfo($src, PATHINFO_EXTENSION)) ?: 'jpg';
+        $dest = 'students/photos/' . \Illuminate\Support\Str::random(40) . '.' . $ext;
+        $disk->copy($src, $dest);
+        $student->update(['photo' => $dest]);
+    }
+
+    // Validates the posted "existing student" link — must belong to this institute, else ignored.
+    private function resolvePreviousStudentId($raw, int $instituteId): ?int
+    {
+        if (!is_numeric($raw)) {
+            return null;
+        }
+
+        $prev  = Student::where('institute_id', $instituteId)->find((int) $raw);
+        $staff = $this->currentStaff();
+
+        return $prev && (!$staff || $staff->canAccessStudentForAdmissions($prev)) ? $prev->id : null;
     }
 
     // ─── Quick Admission ───────────────────────────────────────────────
@@ -4689,6 +4903,7 @@ class AdmissionController extends Controller
 
             $studentId = StudentIdService::generateStudentId($instituteId, $year);
             $invoiceNo = StudentIdService::generateInvoiceId($instituteId, $year);
+            $previousStudentId = $this->resolvePreviousStudentId($request->input('previous_student_id'), $instituteId);
             $student = Student::create([
                 'institute_id'        => $instituteId,
                 'academic_session_id' => $activeSession->id,
@@ -4747,6 +4962,8 @@ class AdmissionController extends Controller
                 'admitted_by_staff_id' => auth()->guard('staff')->check() ? auth()->guard('staff')->id() : null,
                 'admitted_by_type'    => $this->admittedByType(),
                 'is_quick_admission'  => true,
+                'previous_student_id' => $previousStudentId,
+                'is_previous_student' => $previousStudentId !== null,
                 'has_scholarship'     => (bool) ($request->has_scholarship ?? false),
                 'scholarship_name'    => ($request->has_scholarship ?? false) ? ($request->scholarship_name ?? null) : null,
                 'scholarship_type'    => ($request->has_scholarship ?? false) ? ($request->scholarship_type ?? null) : null,
@@ -4760,6 +4977,7 @@ class AdmissionController extends Controller
                 $photoPath = $request->file('photo')->store('students/photos', 'public');
                 $student->update(['photo' => $photoPath]);
             }
+            $this->copyPreviousPhoto($student, $previousStudentId);
 
             foreach ($this->normalizeEducationRows($request->input('education', [])) as $edu) {
                 if (empty($edu['exam_name'])) {

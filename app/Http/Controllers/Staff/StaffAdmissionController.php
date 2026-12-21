@@ -308,6 +308,18 @@ class StaffAdmissionController extends Controller
         ));
     }
 
+    public function existingStudentSearch(Request $request)
+    {
+        $this->permCheck('admission_add');
+        return app(InstituteAdmissionController::class)->existingStudentSearch($request);
+    }
+
+    public function existingStudentDue(Request $request)
+    {
+        $this->permCheck('admission_add');
+        return app(InstituteAdmissionController::class)->existingStudentDue($request);
+    }
+
     public function quickStore(Request $request)
     {
         $this->permCheck('admission_add');
@@ -508,9 +520,18 @@ class StaffAdmissionController extends Controller
         return app(InstituteAdmissionController::class)->skipFeePayment($student);
     }
 
+    // Subject list + live fee preview also power the student edit form, so staff who may edit a
+    // student's course or subjects need them even without 'admission_add'.
+    private function ensureAcademicEditOrAddPermission(): void
+    {
+        if (!$this->staff()->hasAnyPermission(['admission_add', 'student_edit_course', 'student_edit_subjects'])) {
+            abort(403, 'Permission denied.');
+        }
+    }
+
     public function getStreamSubjects(Request $request)
     {
-        $this->permCheck('admission_add');
+        $this->ensureAcademicEditOrAddPermission();
         $this->ensureAccessibleCourseSelection(null, $request->filled('course_stream_id') ? (int) $request->course_stream_id : null);
         return app(InstituteAdmissionController::class)->getStreamSubjects($request);
     }
@@ -524,7 +545,7 @@ class StaffAdmissionController extends Controller
 
     public function feePreview(Request $request)
     {
-        $this->permCheck('admission_add');
+        $this->ensureAcademicEditOrAddPermission();
         return app(InstituteAdmissionController::class)->feePreview($request);
     }
 

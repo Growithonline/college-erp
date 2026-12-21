@@ -315,13 +315,20 @@
     </div>
     <div class="card-body p-3">
         @php $selectedCourseTypeId = old('course_type_id', $student->course_type_id ?? $student->stream?->course?->course_type_id); @endphp
-        @if($isStaff)
+        @php
+            $staffUser = $isStaff ? auth()->guard('staff')->user() : null;
+            $lockCourse = $isStaff && !$staffUser->canEditStudentCourse();
+            $lockSubjects = $isStaff && !$staffUser->canEditStudentSubjects();
+        @endphp
+        @if($lockCourse || $lockSubjects)
         <div class="alert alert-warning small py-2 mb-3">
-            <i class="bi bi-lock-fill me-1"></i> Course, year/part, subjects and fee plan can only be changed by the institute admin.
+            <i class="bi bi-lock-fill me-1"></i>
+            {{ collect([$lockCourse ? 'Course / year' : null, $lockSubjects ? 'subjects' : null, 'fee plan'])->filter()->implode(', ') }}
+            can only be changed by the institute admin (or staff granted that permission).
         </div>
         @endif
-        {{-- Disabled fieldset: nothing inside is submitted for staff (the server ignores these fields for staff anyway). --}}
-        <fieldset @if($isStaff) disabled @endif class="border-0 p-0 m-0" style="min-width:0;">
+        {{-- Disabled fieldsets: nothing inside is submitted for locked parts (the server ignores these fields too). --}}
+        <fieldset @if($lockCourse) disabled @endif class="border-0 p-0 m-0" style="min-width:0;">
         <div class="row g-3">
             <div class="col-md-3">
                 <label class="form-label small fw-semibold">Course Type <span class="text-danger">*</span></label>
@@ -361,7 +368,9 @@
                 </select>
             </div>
         </div>
+        </fieldset>
 
+        <fieldset @if($lockSubjects) disabled @endif class="border-0 p-0 m-0" style="min-width:0;">
         @if($currentAssignedSubjects->isNotEmpty())
         <div class="mt-3">
             <div class="d-flex justify-content-between align-items-center mb-2">
@@ -412,6 +421,7 @@
             @error('selected_minor_subjects')<div class="text-danger small mt-2">{{ $message }}</div>@enderror
             </div>{{-- card-body --}}
         </div>{{-- card --}}
+        </fieldset>
 
         @php
             $currentFeeSummary = $currentSnapshot['fee_data']['summary'] ?? [];
@@ -483,7 +493,6 @@
                 Fee differences will be auto-adjusted based on academic fee rules. Paid amounts will be retained; extra amount will become due and excess will move to wallet advance.
             </div>
         </div>
-        </fieldset>
     </div>
 </div>
 
@@ -1579,6 +1588,13 @@ function renderSubjects(data) {
     updateEditMinorCount();
     if (editMajorTS && editMinorTS) syncEditMajorMinorExclusion();
     refreshFeePreview();
+
+    // Staff without the subject permission can only view subjects: TomSelect ignores the disabled
+    // fieldset, so lock it explicitly.
+    if (@json($lockSubjects ?? $isStaff)) {
+        editMajorTS?.disable();
+        editMinorTS?.disable();
+    }
 }
 
 function loadSubjectsForSelection() {

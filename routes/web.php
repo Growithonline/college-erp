@@ -768,6 +768,8 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
     Route::get('admissions/lateral-entry', [AdmissionController::class, 'lateralEntryCreate'])->name('admissions.lateral-entry');
     Route::get('admissions/quick',         [AdmissionController::class, 'quickCreate'])->name('admissions.quick-create');
     Route::post('admissions/quick',        [AdmissionController::class, 'quickStore'])->name('admissions.quick-store');
+    Route::get('admissions/existing-student', [AdmissionController::class, 'existingStudentSearch'])->name('admissions.existing-student')->middleware('throttle:60,1');
+    Route::get('admissions/existing-student-due', [AdmissionController::class, 'existingStudentDue'])->name('admissions.existing-student-due')->middleware('throttle:60,1');
     Route::post('admissions/quick-confirm', [AdmissionController::class, 'quickConfirm'])->name('admissions.quick-confirm');
     Route::get('admissions/quick-edit',     [AdmissionController::class, 'quickEditPreview'])->name('admissions.quick-edit-preview');
 
@@ -1244,6 +1246,8 @@ Route::prefix('staff')->name('staff.')->group(function () {
         Route::get('students/search', [StaffAdmissionController::class, 'globalSearch'])->name('students.search');
         Route::get('admissions/quick', [StaffAdmissionController::class, 'quickCreate'])->name('admissions.quick-create');
         Route::post('admissions/quick',[StaffAdmissionController::class, 'quickStore'])->name('admissions.quick-store');
+        Route::get('admissions/existing-student', [StaffAdmissionController::class, 'existingStudentSearch'])->name('admissions.existing-student')->middleware('throttle:60,1');
+        Route::get('admissions/existing-student-due', [StaffAdmissionController::class, 'existingStudentDue'])->name('admissions.existing-student-due')->middleware('throttle:60,1');
         Route::get('admissions/quick-edit', [StaffAdmissionController::class, 'quickEditPreview'])->name('admissions.quick-edit-preview');
         Route::post('admissions/quick-confirm', [StaffAdmissionController::class, 'quickConfirm'])->name('admissions.quick-confirm');
         Route::get('admissions/stream-subjects', [StaffAdmissionController::class, 'getStreamSubjects'])->name('admissions.stream-subjects');

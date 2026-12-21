@@ -48,6 +48,10 @@ class StaffRole extends Model
             'office_edit_reference_no'  => 'Office: Edit Reference No.',
             'office_edit_reference_by'  => 'Office: Edit Reference By',
         ],
+        'Student Course & Subjects (fee-affecting)' => [
+            'student_edit_course'   => 'Edit Student Course / Year (changes fees - every change is logged with the staff name)',
+            'student_edit_subjects' => 'Edit Student Subjects (changes fees - every change is logged with the staff name)',
+        ],
         'Statements' => [
             'get_statement' => 'Get Statement',
             'statement_export' => 'Export Statement',

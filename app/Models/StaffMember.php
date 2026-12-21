@@ -179,6 +179,18 @@ class StaffMember extends Authenticatable
             && $this->hasPermission('office_edit_' . $field);
     }
 
+    // Course / year-part and subject changes re-price the student's fees, so they are NEVER implied by
+    // student_edit / admission_edit: each needs its own permission (role or per-staff override).
+    public function canEditStudentCourse(): bool
+    {
+        return $this->hasPermission('student_edit_course');
+    }
+
+    public function canEditStudentSubjects(): bool
+    {
+        return $this->hasPermission('student_edit_subjects');
+    }
+
     /** May open the student edit form at all (at least one editable section or office field). */
     public function canEditStudentProfile(): bool
     {

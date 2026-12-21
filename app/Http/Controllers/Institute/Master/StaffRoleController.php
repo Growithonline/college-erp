@@ -3,6 +3,7 @@ namespace App\Http\Controllers\Institute\Master;
 
 use App\Http\Controllers\Controller;
 use App\Models\StaffRole;
+use App\Services\AuditLogService;
 use Illuminate\Http\Request;
 
 class StaffRoleController extends Controller
@@ -30,12 +31,17 @@ class StaffRoleController extends Controller
             $perms[$key] = $request->boolean("perm_{$key}");
         }
 
-        StaffRole::create([
+        $role = StaffRole::create([
             'institute_id' => auth()->user()->institute_id,
             'name'         => strtoupper($request->name),
             'is_system'    => false,
             'permissions'  => $perms,
             'status'       => true,
+        ]);
+
+        AuditLogService::log($role->institute_id, 'staff', 'staff_role_created', 'Staff role created.', $role, [
+            'role_name'           => $role->name,
+            'permissions_granted' => array_keys(array_filter($perms)),
         ]);
 
         return redirect()->route('master.staff-roles.index')
@@ -61,7 +67,16 @@ class StaffRoleController extends Controller
             $perms[$key] = $request->boolean("perm_{$key}");
         }
 
+        $before = array_keys(array_filter($staffRole->permissions));
         $staffRole->update(['name' => strtoupper($request->name), 'permissions' => $perms]);
+        $after = array_keys(array_filter($perms));
+
+        AuditLogService::log($staffRole->institute_id, 'staff', 'staff_role_updated', 'Staff role permissions updated.', $staffRole, [
+            'role_name'           => $staffRole->name,
+            'permissions_granted' => array_values(array_diff($after, $before)),
+            'permissions_revoked' => array_values(array_diff($before, $after)),
+        ]);
+
         return redirect()->route('master.staff-roles.index')->with('success', 'Role updated!');
     }
 

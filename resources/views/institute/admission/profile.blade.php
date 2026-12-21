@@ -218,6 +218,28 @@
     </div>
 </div>
 
+{{-- Linked admissions (same person, other courses — via "existing student" admission) --}}
+@if(isset($linkedAdmissions) && $linkedAdmissions->count() > 1)
+<div class="card border-0 shadow-sm mb-4" style="border-left:4px solid #0ea5e9!important;">
+    <div class="card-body py-2 px-3">
+        <div class="fw-semibold small mb-2"><i class="bi bi-diagram-3 text-info me-1"></i> Linked Admissions of this student</div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            @foreach($linkedAdmissions as $la)
+                @if(!$loop->first)<i class="bi bi-arrow-right text-muted"></i>@endif
+                @php $isThis = $la->id === $student->id; @endphp
+                <a href="{{ $isThis ? '#' : route($profileRoute, $la->id) }}"
+                   class="text-decoration-none border rounded px-2 py-1 small {{ $isThis ? 'bg-primary text-white' : 'bg-white text-dark' }}">
+                    <div class="fw-semibold">{{ trim(($la->stream?->course?->name ?? '') . ' ' . ($la->stream?->name ?? '')) ?: '—' }}</div>
+                    <div class="{{ $isThis ? '' : 'text-muted' }}" style="font-size:11px;">
+                        {{ $la->session?->name ?? '—' }} · {{ $la->student_uid }} · {{ ucfirst($la->status ?? 'active') }}{{ $isThis ? ' · viewing' : '' }}
+                    </div>
+                </a>
+            @endforeach
+        </div>
+    </div>
+</div>
+@endif
+
 {{-- Credentials Reset Flash --}}
 @if(session('credentials_reset'))
 @php $cr = session('credentials_reset'); @endphp

@@ -222,6 +222,7 @@
 <form method="POST" action="{{ isset($storeRoute) ? $storeRoute : route('admissions.quick-store') }}" enctype="multipart/form-data" id="quickForm" class="adm-form">
 @include('partials.admission-form-layout')
 @csrf
+@include('institute.admission._existing-student-lookup')
 
 {{-- ══ Session Selection ═══════════════════════════════════════════════ --}}
 @if(isset($admissibleSessions) && $admissibleSessions->count() > 1)

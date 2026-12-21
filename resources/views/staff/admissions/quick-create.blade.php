@@ -4,6 +4,8 @@
 @section('content')
 @php
     $storeRoute    = route('staff.admissions.quick-store');
+    $existingSearchUrl = route('staff.admissions.existing-student');
+    $existingDueUrl = route('staff.admissions.existing-student-due');
     $fullFormRoute = route('staff.admissions.create');
     $indexRoute    = route('staff.admissions.index');
     $seatsUrl      = route('staff.admissions.stream-seats');

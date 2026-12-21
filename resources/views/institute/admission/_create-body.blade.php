@@ -52,6 +52,7 @@
 <form method="POST" action="{{ isset($previewRoute) ? $previewRoute : route('admissions.preview') }}" enctype="multipart/form-data" id="admissionForm" class="adm-form">
 @include('partials.admission-form-layout')
 @csrf
+@include('institute.admission._existing-student-lookup')
 
 {{-- Server-side validation errors --}}
 @if($errors->any())

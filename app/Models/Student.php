@@ -34,7 +34,7 @@ class Student extends Authenticatable
         'has_scholarship', 'scholarship_name', 'scholarship_type',
         'scholarship_authority', 'scholarship_applied_date',
         'scholarship_amount', 'scholarship_ref_no',
-        'is_quick_admission',
+        'is_quick_admission', 'is_previous_student', 'previous_student_id',
         'is_bulk_import', 'bulk_import_target_status',
         'admitted_by_staff_id', 'admitted_by_type',
         'approved_by_staff_id', 'approved_by_name', 'approved_at', 'approval_notes',
@@ -46,6 +46,7 @@ class Student extends Authenticatable
     protected $casts = [
         'gap_year'            => 'boolean',
         'is_quick_admission'  => 'boolean',
+        'is_previous_student' => 'boolean',
         'is_bulk_import'      => 'boolean',
         'comm_same_as_perm'   => 'boolean',
         'admission_date'    => 'date',
@@ -74,6 +75,7 @@ class Student extends Authenticatable
     public function institute()        { return $this->belongsTo(Institute::class); }
     public function session()          { return $this->belongsTo(AcademicSession::class, 'academic_session_id'); }
     public function stream()           { return $this->belongsTo(CourseStream::class, 'course_stream_id'); }
+    public function previousStudent()  { return $this->belongsTo(self::class, 'previous_student_id'); }
     public function coursePart()       { return $this->belongsTo(CoursePart::class, 'course_part_id'); }
     public function feePlan()          { return $this->belongsTo(\App\Models\FeePlan::class); }
     public function admittedBy()       { return $this->belongsTo(\App\Models\StaffMember::class, 'admitted_by_staff_id'); }
