@@ -294,22 +294,30 @@ class FeeCalculatorService
         $spy      = max(1, (int) $course->effectiveSemestersPerYear());
         $sameSess = (int) $student->academic_session_id === (int) $invoice->academic_session_id;
         $semester = (int) ($invoice->semester ?: ($sameSess ? $student->current_semester : 0));
-        // Same session: the student's year is what it was when the fee was collected. Older
-        // session (already promoted): derive the year from the invoice's absolute semester.
-        $part = ($sameSess && $student->coursePart)
-            ? (int) $student->coursePart->part_number
-            : ($semester > 0 ? (int) ceil($semester / $spy) : 0);
-        if ($semester <= 0 || $part <= 0) {
+        if ($semester <= 0) {
             return null;
         }
 
-        $rule = self::getCourseFeeRules(
-            (int) $invoice->institute_id, (int) $invoice->academic_session_id, (int) $course->id,
-            $part, $semester,
-            $student->student_type ?? 'regular', $student->admission_source ?? 'direct',
-            $student->category ?? 'general', $student->gender ?? 'male',
-            true, $spy
-        )->firstWhere('fee_type_id', $feeTypeId);
+        // The year the invoice's own semester belongs to comes first (a student promoted mid-session
+        // is no longer in that year); the student's current year is the fallback.
+        $parts = array_values(array_unique(array_filter([
+            (int) ceil($semester / $spy),
+            ($sameSess && $student->coursePart) ? (int) $student->coursePart->part_number : 0,
+        ])));
+
+        $rule = null;
+        foreach ($parts as $part) {
+            $rule = self::getCourseFeeRules(
+                (int) $invoice->institute_id, (int) $invoice->academic_session_id, (int) $course->id,
+                $part, $semester,
+                $student->student_type ?? 'regular', $student->admission_source ?? 'direct',
+                $student->category ?? 'general', $student->gender ?? 'male',
+                true, $spy
+            )->firstWhere('fee_type_id', $feeTypeId);
+            if ($rule) {
+                break;
+            }
+        }
 
         return $rule?->id;
     }
