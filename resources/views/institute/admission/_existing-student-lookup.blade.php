@@ -147,9 +147,13 @@
         const info = document.createElement('div'); info.className = 'small flex-grow-1';
         const line = (t, cls) => { const d = document.createElement('div'); d.textContent = t; if (cls) d.className = cls; info.appendChild(d); };
         line(s.name, 'fw-semibold');
-        line('Father: ' + (s.father_name || '—') + ' · DOB: ' + (s.dob || '—'));
+        line('Father: ' + (s.father_name || '—') + ' · Mother: ' + (s.mother_name || '—') + ' · DOB: ' + (s.dob || '—'));
         line('ID: ' + (s.student_uid || '—') + ' · Enroll: ' + (s.enrollment_no || '—'));
-        line((s.course || '—') + ' · ' + (s.session || '—') + ' · ' + (s.status || ''), 'text-muted');
+        // Active student: current year / semester. Any other status (passed_out, backlog, failed, dropped...): that status.
+        const state = s.status === 'active'
+            ? 'Active' + (s.year ? ' · ' + s.year : '') + (s.semester ? ' · Sem ' + s.semester : '')
+            : (s.status || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        line((s.course || '—') + ' · ' + (s.session || '—') + ' · ' + state, 'text-muted');
         const use = document.createElement('button'); use.type = 'button'; use.className = 'btn btn-sm btn-success mt-1';
         use.textContent = 'Yes, this is the student';
         use.addEventListener('click', () => {

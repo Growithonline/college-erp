@@ -4290,7 +4290,7 @@ class AdmissionController extends Controller
         }
 
         $staff = $this->currentStaff();
-        $students = Student::with(['stream.course', 'session', 'educationDetails'])
+        $students = Student::with(['stream.course', 'session', 'coursePart', 'educationDetails'])
             ->where('institute_id', $instituteId)
             ->when($staff?->hasRestrictedCourseAccess(), fn ($query) => $query->whereHas(
                 'stream', fn ($s) => $s->whereIn('course_id', $staff->allowedCourseIds() ?: [-1])
@@ -4329,6 +4329,9 @@ class AdmissionController extends Controller
                     'enrollment_no' => $s->enrollment_no,
                     'name'          => $s->name,
                     'father_name'   => $s->father_name,
+                    'mother_name'   => $s->mother_name,
+                    'year'          => $s->coursePart?->year_label,
+                    'semester'      => $s->current_semester,
                     'dob'           => $s->dob?->format('d M Y'),
                     'mobile'        => $s->mobile,
                     'course'        => trim(($s->stream?->course?->name ?? '') . ' ' . ($s->stream?->name ?? '')),

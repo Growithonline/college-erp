@@ -572,6 +572,14 @@
                 <div class="opacity-75 small">
                     Mobile: {{ $student->mobile }} &nbsp;|&nbsp; Session: {{ $student->session->name ?? '' }}
                 </div>
+                @php
+                    $headerSubjects = $student->subjectsForSession((int) $student->academic_session_id)->get();
+                @endphp
+                @if($headerSubjects->isNotEmpty())
+                <div class="opacity-75 small">
+                    Subjects: {{ $headerSubjects->map(fn($sub) => $sub->name . ($sub->pivot->subject_role ? ' (' . ucfirst($sub->pivot->subject_role) . ')' : ''))->implode(', ') }}
+                </div>
+                @endif
             </div>
             <div class="col-auto text-end">
                 @php
@@ -944,6 +952,9 @@
                                         <span class="badge bg-light text-muted border">+{{ $historyInvoice->items->count() - 4 }} more</span>
                                     @endif
                                 </div>
+                                @if(filled($historyInvoice->remarks))
+                                    <div class="mt-2 small text-muted" style="font-size:11px;"><i class="bi bi-chat-left-text me-1"></i><b>Remark:</b> {{ $historyInvoice->remarks }}</div>
+                                @endif
                                 <div class="row g-2 mt-2">
                                     <div class="col-4">
                                         <div class="small text-muted">Collect</div>
