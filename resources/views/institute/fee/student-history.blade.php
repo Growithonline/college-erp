@@ -21,6 +21,18 @@
     $rollNo   = $identity?->roll_no ?? $student->roll_no ?? null;
     $enrollNo = $identity?->enrollment_no_snapshot ?? $student->enrollment_no ?? null;
 
+    // Session filter (like the wallet page): defaults to the student's current session, "All" shows every session.
+    // Done here so every portal (institute / staff / center / partner) gets it from the same view.
+    $allSessionBalances = $sessionBalances;
+    $selectedSessionId  = request()->query('session_id') === 'all'
+        ? null
+        : (int) (request()->query('session_id') ?: $student->academic_session_id);
+    if ($selectedSessionId) {
+        $invoices        = $invoices->where('academic_session_id', $selectedSessionId)->values();
+        $sessionBalances = $sessionBalances->where('academic_session_id', $selectedSessionId);
+        $totalPaid       = $invoices->where('is_cancelled', false)->sum('paid_amount');
+    }
+
     $totalFine      = $invoices->where('is_cancelled', false)->sum(fn($i) => $i->items->sum('fine'));
     $totalDiscount  = $invoices->where('is_cancelled', false)->sum(fn($i) => (float)($i->discount ?? 0));
     $overallDue     = $sessionBalances->sum(fn($sb) => (float)$sb->main_b < 0 ? abs((float)$sb->main_b) : 0);
@@ -233,6 +245,21 @@
 </div>
 
 {{-- ── Invoices Table ── --}}
+{{-- ── Session Tabs ── --}}
+<div class="card border-0 shadow-sm mb-3 no-print">
+    <div class="card-body py-2 px-3 d-flex align-items-center gap-2 flex-wrap">
+        <span class="small text-muted fw-semibold me-1">Session:</span>
+        @foreach($allSessionBalances->unique('academic_session_id') as $sb)
+        <a href="{{ request()->fullUrlWithQuery(['session_id' => $sb->academic_session_id]) }}"
+           class="btn btn-sm {{ (int) $selectedSessionId === (int) $sb->academic_session_id ? 'btn-primary' : 'btn-outline-secondary' }}">
+            {{ $sb->session?->name ?? 'Session' }}
+        </a>
+        @endforeach
+        <a href="{{ request()->fullUrlWithQuery(['session_id' => 'all']) }}"
+           class="btn btn-sm {{ $selectedSessionId ? 'btn-outline-secondary' : 'btn-primary' }}">All</a>
+    </div>
+</div>
+
 <div class="card border-0 shadow-sm" style="border-radius:12px;overflow:hidden;">
     <div class="card-header border-bottom py-3 d-flex justify-content-between align-items-center"
          style="background:linear-gradient(135deg,#1e3a5f 0%,#2563eb 100%);">
@@ -259,12 +286,13 @@
                     'hcol_mode'    => 'Mode',
                     'hcol_ref'     => 'Ref No',
                     'hcol_by'      => 'Collected By',
+                    'hcol_remarks' => 'Remarks',
                 ] as $col => $label)
                 <li>
                     <label class="dropdown-item d-flex align-items-center gap-2 small py-1" style="cursor:pointer;">
                         <input type="checkbox" class="hcol-toggle" data-col="{{ $col }}"
                                onchange="toggleHCol('{{ $col }}', this.checked)"
-                               {{ in_array($col, ['hcol_invoice','hcol_date','hcol_sem','hcol_items','hcol_mode','hcol_by']) ? 'checked' : '' }}>
+                               {{ in_array($col, ['hcol_invoice','hcol_date','hcol_sem','hcol_items','hcol_mode','hcol_by','hcol_remarks']) ? 'checked' : '' }}>
                         {{ $label }}
                     </label>
                 </li>
@@ -285,6 +313,7 @@
                         <th class="hcol_mode">Mode</th>
                         <th class="hcol_ref" style="display:none;">Ref No</th>
                         <th class="hcol_by">Collected By</th>
+                        <th class="hcol_remarks">Remarks</th>
                         <th class="text-end" style="color:#16a34a;">Collection</th>
                         <th class="text-end" style="color:#d97706;">Fine</th>
                         <th class="text-end" style="color:#7c3aed;">Discount</th>
@@ -365,6 +394,11 @@
                             {{ $inv->collected_by ?? '—' }}
                         </td>
 
+                        {{-- Remarks --}}
+                        <td class="hcol_remarks" style="color:#6b7280;font-size:12px;max-width:220px;">
+                            {{ $inv->remarks ?: '—' }}
+                        </td>
+
                         {{-- Collection --}}
                         <td class="text-end">
                             <span class="mono fw-bold text-success" style="font-size:13px;">
@@ -422,7 +456,7 @@
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="12" class="text-center py-5" style="color:#9ca3af;">
+                        <td colspan="13" class="text-center py-5" style="color:#9ca3af;">
                             <div style="width:52px;height:52px;border-radius:50%;background:#f3f4f6;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">
                                 <i class="bi bi-receipt" style="font-size:22px;"></i>
                             </div>
@@ -443,6 +477,7 @@
                         <td class="hcol_mode"></td>
                         <td class="hcol_ref" style="display:none;"></td>
                         <td class="hcol_by text-end fw-bold" style="color:#374151;letter-spacing:.04em;font-size:12px;">TOTAL</td>
+                        <td class="hcol_remarks"></td>
 
                         {{-- Collection --}}
                         <td class="text-end">
