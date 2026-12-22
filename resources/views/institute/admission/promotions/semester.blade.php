@@ -207,6 +207,7 @@
                         </td>
                         <td>
                             <div class="fw-semibold">{{ $student->name }}</div>
+                            @include('institute.admission.promotions._backlog-clear')
                         </td>
                         <td class="small">{{ $student->father_name ?: '-' }}</td>
                         <td class="small">{{ $student->mother_name ?: '-' }}</td>
@@ -311,6 +312,9 @@ document.getElementById('promoteForm').addEventListener('submit', function() {
     inputs.innerHTML = '';
     document.querySelectorAll('.student-cb:checked').forEach(cb => {
         inputs.innerHTML += `<input type="hidden" name="student_ids[]" value="${cb.value}">`;
+        cb.closest('tr').querySelectorAll('.clear-backlog-cb:checked').forEach(b => {
+            inputs.innerHTML += `<input type="hidden" name="clear_backlog_ids[]" value="${b.value}">`;
+        });
     });
     // Prevent a double-click from firing two overlapping promote requests for the
     // same students.

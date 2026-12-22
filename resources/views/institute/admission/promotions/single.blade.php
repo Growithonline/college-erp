@@ -143,6 +143,8 @@
     </div>
 </div>
 
+@include('institute.admission._backlog-warning')
+
 {{-- Eligibility banner --}}
 @if($student->status !== 'active')
 <div class="alert alert-secondary border-0 shadow-sm mb-3">
@@ -405,20 +407,23 @@
                             @endphp
                             <option value="">— Not Required (last year / terminal) —</option>
                             @if($nextForStudent)
-                                <option value="{{ $nextForStudent->id }}">{{ $nextForStudent->name }} (next session)</option>
+                                <option value="{{ $nextForStudent->id }}" {{ $check['is_last'] ? '' : 'selected' }}>{{ $nextForStudent->name }} (next session)</option>
                             @endif
                         </select>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label small fw-semibold">Outcome</label>
                         <select name="completion_status" id="completion_status" class="form-select form-select-sm" onchange="onOutcomeChange(this.value)">
+                            @if($check['is_last'])
+                            <option value="passed_out">Passed Out (final year)</option>
+                            <option value="backlog">Backlog (final year — subjects pending)</option>
+                            <option value="failed">Failed (final year — no year-back)</option>
+                            @else
                             <option value="">&#8594; Promote to Next Session / Year</option>
                             <option value="backlog">Backlog (promoted, subjects pending)</option>
                             <option value="failed">Fail (year-back — repeat year)</option>
-                            <option value="dropped">Drop (leave / withdraw)</option>
-                            @if($check['is_last'])
-                            <option value="passed_out">Passed Out (final year)</option>
                             @endif
+                            <option value="dropped">Drop (leave / withdraw)</option>
                         </select>
                         <div id="outcomeHint" class="mt-1" style="font-size:11px;color:#6b7280;"></div>
                     </div>
@@ -427,10 +432,42 @@
                         <input type="text" name="remarks" class="form-control form-control-sm" placeholder="Optional">
                     </div>
 
+                    @if($dropSubjectOptions->isNotEmpty())
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Subjects to drop in next year
+                            <span class="text-muted fw-normal" style="font-size:10px;">(optional — tick any; applies when promoting to next year)</span>
+                        </label>
+                        <div class="p-2 rounded border bg-light" style="font-size:12px;">
+                            @foreach($dropSubjectOptions as $opt)
+                            <div class="form-check form-check-inline me-3 mb-1">
+                                <input class="form-check-input" type="checkbox" name="drop_subject_ids[]" value="{{ $opt['id'] }}" id="drp_{{ $opt['id'] }}">
+                                <label class="form-check-label" for="drp_{{ $opt['id'] }}">{{ $opt['name'] }}</label>
+                            </div>
+                            @endforeach
+                        </div>
+                    </div>
+                    @endif
+
+                    @if($student->pendingBacklogs->isNotEmpty())
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold text-danger">
+                            <i class="bi bi-journal-check me-1"></i>Pending Backlog — tick the subjects the student has now cleared
+                        </label>
+                        <div class="p-2 rounded border bg-light" style="font-size:12px;">
+                            @foreach($student->pendingBacklogs as $b)
+                            <div class="form-check form-check-inline me-3 mb-1">
+                                <input class="form-check-input" type="checkbox" name="clear_backlog_ids[]" value="{{ $b->id }}" id="clr_{{ $b->id }}">
+                                <label class="form-check-label" for="clr_{{ $b->id }}">{{ $b->subject?->name ?? 'Subject' }}</label>
+                            </div>
+                            @endforeach
+                        </div>
+                    </div>
+                    @endif
+
                     <div class="col-12" id="backlogSubjectsSection" style="display:none;">
                         <label class="form-label small fw-semibold">
                             <i class="bi bi-journal-x me-1 text-warning"></i>Backlog Subjects
-                            <span class="text-muted fw-normal" style="font-size:10px;">(select subjects the student failed)</span>
+                            <span class="text-danger fw-normal" style="font-size:10px;">(required — select the subjects the student failed)</span>
                         </label>
                         <div id="backlogSubjectsContainer" class="p-2 rounded border bg-light"
                              style="max-height:160px;overflow-y:auto;font-size:12px;"></div>
@@ -467,6 +504,14 @@ const outcomeHints = {
     'dropped':   'Student is marked as dropped. No session move; outstanding dues stay.',
     'passed_out':'Final-year graduation. Student status updated to Passed Out.',
 };
+
+// Final-year students have no next year: backlog / failed are terminal outcomes, not promotion or year-back.
+@if(isset($check) && $check['is_last'])
+Object.assign(outcomeHints, {
+    'backlog': 'Final year: student is marked Backlog (no session move). Backlog subjects are recorded.',
+    'failed':  'Final year: student is marked Failed (no year-back, no session move). Use Re-admit to repeat the year.',
+});
+@endif
 
 function escHtml(s) {
     return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');

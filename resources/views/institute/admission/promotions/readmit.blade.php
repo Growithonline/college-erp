@@ -139,6 +139,22 @@
                            value="{{ old('remarks') }}">
                 </div>
 
+                @if($student->pendingBacklogs->isNotEmpty())
+                <div class="col-12">
+                    <label class="form-label small fw-semibold text-danger">
+                        <i class="bi bi-journal-check me-1"></i>Pending Backlog — tick the subjects the student has now cleared
+                    </label>
+                    <div class="p-2 rounded border bg-light" style="font-size:12px;">
+                        @foreach($student->pendingBacklogs as $b)
+                        <div class="form-check form-check-inline me-3 mb-1">
+                            <input class="form-check-input" type="checkbox" name="clear_backlog_ids[]" value="{{ $b->id }}" id="clr_{{ $b->id }}">
+                            <label class="form-check-label" for="clr_{{ $b->id }}">{{ $b->subject?->name ?? 'Subject' }}</label>
+                        </div>
+                        @endforeach
+                    </div>
+                </div>
+                @endif
+
                 <div class="col-12">
                     <div class="alert alert-warning border-0 py-2 small mb-0">
                         <i class="bi bi-exclamation-triangle me-1"></i>

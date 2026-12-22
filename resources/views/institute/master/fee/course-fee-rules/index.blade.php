@@ -221,6 +221,7 @@
                     <th>Gender</th>
                     <th>Remarks</th>
                     <th class="text-end">Amount</th>
+                    <th class="text-end" title="Total already collected against this fee item (from non-cancelled invoices of this session)">Collected</th>
                     <th class="text-center" style="width:80px;">Actions</th>
                 </tr>
             </thead>
@@ -242,6 +243,10 @@
                     <td class="text-muted">{{ ucfirst($rule->gender) }}</td>
                     <td class="text-muted" style="font-size:11px;">{{ $rule->remarks ?? '—' }}</td>
                     <td class="text-end fw-bold text-success">₹ {{ number_format($rule->amount, 2) }}</td>
+                    <td class="text-end {{ ($rule->collected_amount ?? 0) > 0 ? 'text-primary fw-bold' : 'text-muted' }}">
+                        ₹ {{ number_format($rule->collected_amount ?? 0, 2) }}
+                        @if(($rule->collected_students ?? 0) > 0)<div class="text-muted fw-normal" style="font-size:10px;">{{ $rule->collected_students }} student(s)</div>@endif
+                    </td>
                     <td class="text-center">
                         <div class="d-flex gap-1 justify-content-center">
                             {{-- Edit --}}
@@ -256,7 +261,7 @@
                             {{-- Delete --}}
                             <form method="POST"
                                   action="{{ route('master.fee-structure.course-fees.destroy', $rule) }}"
-                                  onsubmit="return confirm('Delete this fee rule?')">
+                                  onsubmit="return confirm('Delete this fee rule?{{ ($rule->collected_amount ?? 0) > 0 ? ' ₹' . number_format($rule->collected_amount, 2) . ' has already been collected against it.' : '' }}')">
                                 @csrf @method('DELETE')
                                 <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">
                                     <i class="bi bi-trash"></i>
@@ -267,7 +272,7 @@
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="10" class="text-center text-muted py-4">
+                    <td colspan="11" class="text-center text-muted py-4">
                         <i class="bi bi-inbox fs-4 d-block mb-2"></i>
                         No fee rules found — add one using the form above
                     </td>

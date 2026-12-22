@@ -546,6 +546,10 @@
                            href="{{ route('admissions.lateral-entry') }}">
                         <i class="bi bi-arrow-repeat text-dark"></i> Lateral Entry
                     </a></li>
+                    <li><a class="nav-link {{ request()->routeIs('admissions.promote.readmit*') ? 'active' : '' }}"
+                           href="{{ route('admissions.promote.readmit.index') }}">
+                        <i class="bi bi-person-check text-success"></i> Re-Admission
+                    </a></li>
                     <li><a class="nav-link {{ request()->routeIs('admissions.online') ? 'active' : '' }}"
                            href="{{ route('admissions.online') }}">
                         <i class="bi bi-globe text-info"></i> Online Admission
@@ -800,6 +804,10 @@
                     <li><a class="nav-link {{ request()->routeIs('admissions.promote.passed-out-students') ? 'active' : '' }}"
                            href="{{ route('admissions.promote.passed-out-students') }}">
                         <i class="bi bi-patch-check text-success"></i> Passed Out Students
+                    </a></li>
+                    <li><a class="nav-link {{ request()->routeIs('admissions.promote.backlogs') ? 'active' : '' }}"
+                           href="{{ route('admissions.promote.backlogs') }}">
+                        <i class="bi bi-journal-x text-danger"></i> Backlog Students
                     </a></li>
                     <li><a class="nav-link {{ request()->routeIs('admissions.promote.identity*') ? 'active' : '' }}"
                            href="{{ route('admissions.promote.identity') }}">

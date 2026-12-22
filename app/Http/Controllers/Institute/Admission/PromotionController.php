@@ -12,7 +12,9 @@ use App\Models\CourseStreamSubject;
 use App\Models\PromotionLog;
 use App\Models\Student;
 use App\Models\StudentAcademicIdentity;
+use App\Models\StudentBacklog;
 use App\Models\StudentEducationDetail;
+use App\Models\StudentSubjectDrop;
 use App\Models\Subject;
 use App\Models\StudentSubject;
 use App\Models\StudentTransaction;
@@ -576,6 +578,43 @@ class PromotionController extends Controller
             ->toArray();
     }
 
+    // Saves one open backlog row per ticked subject that belongs to the student's CURRENT year
+    // (a bulk submission shares one subject list across students of different courses).
+    private function recordBacklogs(Student $student, array $subjectIds, PromotionLog $log): void
+    {
+        $mapped = CourseStreamSubject::where('course_stream_id', $student->course_stream_id)
+            ->where('year_number', $student->coursePart->year_number)
+            ->whereIn('subject_id', $subjectIds)
+            ->pluck('subject_id')->unique();
+
+        if ($mapped->isEmpty()) {
+            throw new \RuntimeException("{$student->name}: tick at least one backlog subject of the student's current year.");
+        }
+
+        foreach ($mapped as $subjectId) {
+            StudentBacklog::firstOrCreate(
+                ['student_id' => $student->id, 'subject_id' => $subjectId, 'cleared_at' => null],
+                [
+                    'institute_id'        => $student->institute_id,
+                    'academic_session_id' => $student->academic_session_id,
+                    'year_number'         => $student->coursePart->year_number,
+                    'promotion_log_id'    => $log->id,
+                ]
+            );
+        }
+    }
+
+    // Marks the ticked backlogs of THIS student as cleared (ids of other students in a bulk submit are ignored).
+    private function clearBacklogs(Student $student, Request $request, PromotionLog $log): void
+    {
+        $ids = (array) $request->input('clear_backlog_ids', []);
+
+        if ($ids) {
+            StudentBacklog::where('student_id', $student->id)->whereNull('cleared_at')->whereIn('id', $ids)
+                ->update(['cleared_at' => now(), 'cleared_by' => $this->promotedBy(), 'cleared_promotion_log_id' => $log->id]);
+        }
+    }
+
     // Bug 8: create a zero-amount audit ledger entry when a student exits with outstanding dues.
     // The wallet balance is unchanged (dues remain payable); this entry proves the balance
     // was reviewed at the time of the terminal outcome.
@@ -759,7 +798,9 @@ class PromotionController extends Controller
         );
     }
 
-    private function syncSubjectsForTargetPart(Student $student, int $sessionId, CoursePart $targetPart): array
+    // $dropSubjectIds: subjects the student drops for the new session (university rule) — they are
+    // simply not assigned, so fees and the profile follow the reduced subject list.
+    private function syncSubjectsForTargetPart(Student $student, int $sessionId, CoursePart $targetPart, array $dropSubjectIds = []): array
     {
         $mappings = CourseStreamSubject::where('course_stream_id', $student->course_stream_id)
             ->where('year_number', $targetPart->year_number)
@@ -768,6 +809,14 @@ class PromotionController extends Controller
 
         if ($mappings->isEmpty()) {
             throw new \RuntimeException("No subjects are mapped for {$targetPart->part_name}.");
+        }
+
+        if ($dropSubjectIds) {
+            $droppable = $mappings->where('subject_role', '!=', 'compulsory')->pluck('subject_id')->map(fn($id) => (int) $id);
+            if (array_diff($dropSubjectIds, $droppable->all())) {
+                throw new \RuntimeException("{$student->name}: a subject chosen to drop is not a droppable subject of {$targetPart->part_name}.");
+            }
+            $mappings = $mappings->reject(fn($m) => in_array((int) $m->subject_id, $dropSubjectIds, true))->values();
         }
 
         $subjectIds = $mappings->pluck('subject_id')->unique()->values();
@@ -1166,9 +1215,11 @@ class PromotionController extends Controller
             ]),
             'current_semester'=> ['required', 'integer', 'min:1', 'max:20'],
             'remarks'         => ['nullable', 'string', 'max:500'],
+            'clear_backlog_ids'   => ['nullable', 'array'],
+            'clear_backlog_ids.*' => ['integer'],
         ]);
 
-        DB::transaction(function () use ($student, $data, $instituteId) {
+        DB::transaction(function () use ($student, $data, $instituteId, $request) {
             // Re-fetch with lock to prevent concurrent re-admissions
             $student = Student::with(['stream.course', 'coursePart', 'educationDetails'])
                 ->where('id', $student->id)
@@ -1213,6 +1264,7 @@ class PromotionController extends Controller
                 'promoted_by'         => $this->promotedBy(),
                 'promoted_by_role'    => $this->promotedByRole(),
             ]);
+            $this->clearBacklogs($student, $request, $log);
 
             $student->update([
                 'status'              => 'active',
@@ -1235,6 +1287,97 @@ class PromotionController extends Controller
         return redirect()
             ->route($this->currentStaff() ? 'staff.admissions.promote.semester' : 'admissions.promote.semester')
             ->with('success', "{$student->name} has been re-admitted successfully.");
+    }
+
+    // Re-admission entry page: only students who can be re-admitted (terminal status) are listed;
+    // "Re-admit" on a row opens the re-admission form (readmitForm).
+    public function readmitIndex(Request $request)
+    {
+        $this->ensurePromotionAccess();
+        $instituteId = $this->instituteId();
+        $sessions    = AcademicSession::where('institute_id', $instituteId)->orderByDesc('id')->get();
+        $courses     = Course::where('institute_id', $instituteId)->where('status', true)->orderBy('name')->get();
+        $sessionId   = $request->input('session_id');
+        $courseId    = $request->input('course_id');
+        $status      = $request->input('status');
+
+        $this->ensureStaffCanAccessSession($sessionId ? (int) $sessionId : null);
+        $this->ensureStaffCanAccessCourse($courseId ? (int) $courseId : null);
+
+        $query = Student::with(['stream.course', 'coursePart', 'session', 'pendingBacklogs.subject'])
+            ->where('institute_id', $instituteId)
+            ->whereIn('status', self::TERMINAL_STATUSES);
+        $this->applyStudentAccessScope($query);
+
+        if ($sessionId) {
+            $query->where('academic_session_id', $sessionId);
+        }
+        if ($courseId) {
+            $query->whereHas('stream', fn($q) => $q->where('course_id', $courseId));
+        }
+        if ($status && in_array($status, self::TERMINAL_STATUSES, true)) {
+            $query->where('status', $status);
+        }
+        if ($request->search) {
+            $s = $this->escapeLike($request->search);
+            $query->where(fn($q) => $q->where('name', 'like', "%{$s}%")
+                ->orWhere('student_uid', 'like', "%{$s}%")
+                ->orWhere('mobile', 'like', "%{$s}%"));
+        }
+
+        $students = $query->orderBy('name')->paginate(50)->withQueryString();
+
+        return view('institute.admission.promotions.readmit-list', compact(
+            'students', 'sessions', 'courses', 'sessionId', 'courseId', 'status'
+        ));
+    }
+
+    // All students with a backlog (pending by default, or already cleared), with their subjects.
+    public function backlogIndex(Request $request)
+    {
+        $this->ensurePromotionAccess();
+        $instituteId = $this->instituteId();
+        $sessions    = AcademicSession::where('institute_id', $instituteId)->orderByDesc('id')->get();
+        $courses     = Course::where('institute_id', $instituteId)->where('status', true)->orderBy('name')->get();
+        $subjects    = Subject::where('institute_id', $instituteId)->orderBy('name')->get(['id', 'name', 'code']);
+        $sessionId   = $request->input('session_id');
+        $courseId    = $request->input('course_id');
+        $subjectId   = $request->integer('subject_id') ?: null;
+        $state       = $request->input('state') === 'cleared' ? 'cleared' : 'pending';
+
+        $this->ensureStaffCanAccessSession($sessionId ? (int) $sessionId : null);
+        $this->ensureStaffCanAccessCourse($courseId ? (int) $courseId : null);
+
+        $backlogFilter = function ($q) use ($state, $subjectId) {
+            $state === 'cleared' ? $q->whereNotNull('cleared_at') : $q->whereNull('cleared_at');
+            if ($subjectId) {
+                $q->where('subject_id', $subjectId);
+            }
+        };
+
+        $query = Student::with(['stream.course', 'coursePart', 'session', 'backlogs' => $backlogFilter, 'backlogs.subject'])
+            ->where('institute_id', $instituteId)
+            ->whereHas('backlogs', $backlogFilter);
+        $this->applyStudentAccessScope($query);
+
+        if ($sessionId) {
+            $query->where('academic_session_id', $sessionId);
+        }
+        if ($courseId) {
+            $query->whereHas('stream', fn($q) => $q->where('course_id', $courseId));
+        }
+        if ($request->search) {
+            $s = $this->escapeLike($request->search);
+            $query->where(fn($q) => $q->where('name', 'like', "%{$s}%")
+                ->orWhere('student_uid', 'like', "%{$s}%")
+                ->orWhere('mobile', 'like', "%{$s}%"));
+        }
+
+        $students = $query->orderBy('name')->paginate(50)->withQueryString();
+
+        return view('institute.admission.promotions.backlogs', compact(
+            'students', 'sessions', 'courses', 'subjects', 'sessionId', 'courseId', 'subjectId', 'state'
+        ));
     }
 
     public function checkStudentStatus(Request $request)
@@ -1288,7 +1431,7 @@ class PromotionController extends Controller
         $this->ensureStaffCanAccessSession($sessionId ? (int) $sessionId : null);
         $this->ensureStaffCanAccessCourse($courseId ? (int) $courseId : null);
 
-        $query = Student::with(['stream.course', 'coursePart', 'session', 'wallets'])
+        $query = Student::with(['stream.course', 'coursePart', 'session', 'wallets', 'pendingBacklogs.subject'])
             ->where('institute_id', $instituteId)
             ->where('status', 'active');
         $this->applyStudentAccessScope($query);
@@ -1351,6 +1494,8 @@ class PromotionController extends Controller
         $request->validate([
             'student_ids'   => 'required|array|min:1',
             'student_ids.*' => 'integer|exists:students,id',
+            'clear_backlog_ids'   => 'nullable|array',
+            'clear_backlog_ids.*' => 'integer',
             'remarks'       => 'nullable|string|max:500',
         ]);
 
@@ -1423,6 +1568,7 @@ class PromotionController extends Controller
                         'promoted_by'          => $this->promotedBy(),
                         'promoted_by_role'     => $this->promotedByRole(),
                     ]);
+                    $this->clearBacklogs($student, $request, $log);
 
                     $student->update([
                         'course_part_id'   => $targetPart?->id ?? $student->course_part_id,
@@ -1487,7 +1633,7 @@ class PromotionController extends Controller
         $this->ensureStaffCanAccessSession($toSessionId ? (int) $toSessionId : null);
         $this->ensureStaffCanAccessCourse($courseId ? (int) $courseId : null);
 
-        $query = Student::with(['stream.course', 'coursePart', 'session', 'wallets'])
+        $query = Student::with(['stream.course', 'coursePart', 'session', 'wallets', 'pendingBacklogs.subject'])
             ->where('institute_id', $instituteId)
             ->where('status', 'active');
         $this->applyStudentAccessScope($query);
@@ -1526,6 +1672,7 @@ class PromotionController extends Controller
         $students = $query->orderBy('name')->paginate(50)->withQueryString();
         foreach ($students as $student) {
             $student->promotion_due = WalletService::getStudentSummary($student, (int) $student->academic_session_id)['total_due'];
+            $student->is_final_year = $this->checkNextPart($student)['is_last'];
         }
 
         // Preload subjects by (course_stream_id, year_number) for the backlog subject picker in the view —
@@ -1578,8 +1725,13 @@ class PromotionController extends Controller
             'to_session_id'        => ['nullable', 'integer',
                 Rule::exists('academic_sessions', 'id')->where('institute_id', $instituteId)],
             'completion_status'    => 'nullable|in:passed_out,backlog,failed,dropped',
-            'backlog_subject_ids'  => 'nullable|array',
+            'backlog_subject_ids'  => ['required_if:completion_status,backlog', 'nullable', 'array'],
             'backlog_subject_ids.*'=> ['integer',
+                Rule::exists('subjects', 'id')->where('institute_id', $instituteId)],
+            'clear_backlog_ids'    => 'nullable|array',
+            'clear_backlog_ids.*'  => 'integer',
+            'drop_subject_ids'     => 'nullable|array',
+            'drop_subject_ids.*'   => ['integer',
                 Rule::exists('subjects', 'id')->where('institute_id', $instituteId)],
             'remarks'              => 'nullable|string|max:500',
         ]);
@@ -1683,11 +1835,13 @@ class PromotionController extends Controller
                         ]);
 
                         // Backlog subject tracking for final-year backlog outcome
+                        $this->clearBacklogs($student, $request, $log);
                         if ($terminalStatus === 'backlog') {
                             $subjects = $this->resolveBacklogSubjects($request->input('backlog_subject_ids', []));
                             if ($subjects) {
                                 $log->update(['backlog_subjects' => $subjects]);
                             }
+                            $this->recordBacklogs($student, $request->input('backlog_subject_ids', []), $log);
                         }
 
                         // Bug 8: audit ledger entry for outstanding dues at exit
@@ -1781,6 +1935,7 @@ class PromotionController extends Controller
                             'promoted_by_role'     => $this->promotedByRole(),
                         ]);
 
+                        $this->clearBacklogs($student, $request, $log);
                         $this->syncSubjectsForTargetPart($student, $toSession->id, $student->coursePart);
                         $this->carryForwardDue($student, $fromSession, $toSession, $due, $log);
                         // Leftover excess (nothing pending to set it against) moves to the new session as advance.
@@ -1847,14 +2002,32 @@ class PromotionController extends Controller
                     ]);
 
                     // Backlog subject tracking for non-final-year backlog outcome
+                    $this->clearBacklogs($student, $request, $log);
                     if ($isBacklog) {
                         $subjects = $this->resolveBacklogSubjects($request->input('backlog_subject_ids', []));
                         if ($subjects) {
                             $log->update(['backlog_subjects' => $subjects]);
                         }
+                        $this->recordBacklogs($student, $request->input('backlog_subject_ids', []), $log);
                     }
 
-                    $this->syncSubjectsForTargetPart($student, $toSession->id, $nextPart);
+                    $dropSubjectIds = array_map('intval', (array) $request->input('drop_subject_ids', []));
+                    $this->syncSubjectsForTargetPart($student, $toSession->id, $nextPart, $dropSubjectIds);
+                    if ($dropSubjectIds) {
+                        $names = Subject::whereIn('id', $dropSubjectIds)->pluck('name')->implode(', ');
+                        $log->update(['remarks' => trim($log->remarks . ' Subject dropped: ' . $names)]);
+                        foreach (array_unique($dropSubjectIds) as $dropId) {
+                            StudentSubjectDrop::create([
+                                'institute_id'        => $instituteId,
+                                'student_id'          => $student->id,
+                                'subject_id'          => $dropId,
+                                'academic_session_id' => $toSession->id,
+                                'year_number'         => $nextPart->year_number,
+                                'promotion_log_id'    => $log->id,
+                                'dropped_by'          => $this->promotedBy(),
+                            ]);
+                        }
+                    }
                     $this->carryForwardDue($student, $fromSession, $toSession, $due, $log);
                     // Leftover excess (nothing pending to set it against) moves to the new session as advance.
                     $this->runAddOn(fn() => AdvanceService::settle($student, $fromSession, $toSession, $log), 'advance', $student);
@@ -1934,6 +2107,7 @@ class PromotionController extends Controller
         $walletDue       = 0.0;
         $feeSummary      = null;
         $subjectsForPart = [];
+        $dropSubjectOptions = collect();
         $promotionLogs   = collect();
 
         if ($request->filled('student_id')) {
@@ -1978,10 +2152,23 @@ class PromotionController extends Controller
                 ->where('student_id', $student->id)
                 ->orderByDesc('id')
                 ->get();
+
+            // Subjects of the NEXT year the student may drop (university rule: one subject) —
+            // compulsory ones are never droppable.
+            if ($check && $check['next_part']) {
+                $dropSubjectOptions = CourseStreamSubject::with('subject')
+                    ->where('course_stream_id', $student->course_stream_id)
+                    ->where('year_number', $check['next_part']->year_number)
+                    ->where('is_active', true)
+                    ->where('subject_role', '!=', 'compulsory')
+                    ->get()
+                    ->map(fn($m) => ['id' => $m->subject_id, 'name' => $m->subject?->name])
+                    ->unique('id')->values();
+            }
         }
 
         return view('institute.admission.promotions.single', compact(
-            'student', 'check', 'partMissing', 'walletDue', 'feeSummary',
+            'student', 'check', 'partMissing', 'walletDue', 'feeSummary', 'dropSubjectOptions',
             'subjectsForPart', 'promotionLogs', 'sessions', 'courses',
             'fromSessionId', 'courseId', 'activeSession'
         ));
@@ -2125,6 +2312,12 @@ class PromotionController extends Controller
 
             $this->reversePromotionTransactions($student, $log, $reverseLog);
             AdvanceService::reverseForLog($log, $student);
+
+            // Backlogs this promotion recorded go away; backlogs it cleared are open again.
+            StudentBacklog::where('promotion_log_id', $log->id)->delete();
+            StudentSubjectDrop::where('promotion_log_id', $log->id)->delete();
+            StudentBacklog::where('cleared_promotion_log_id', $log->id)
+                ->update(['cleared_at' => null, 'cleared_by' => null, 'cleared_promotion_log_id' => null]);
 
             $log->update([
                 'is_reversed'        => true,
@@ -3605,7 +3798,7 @@ class PromotionController extends Controller
         $this->ensureStaffCanAccessSession($sessionId ? (int) $sessionId : null);
         $this->ensureStaffCanAccessCourse($courseId ? (int) $courseId : null);
 
-        $query = Student::with(['stream.course', 'coursePart', 'session'])
+        $query = Student::with(['stream.course', 'coursePart', 'session', 'pendingBacklogs.subject'])
             ->where('institute_id', $instituteId)
             ->whereIn('status', self::TERMINAL_STATUSES);
         $this->applyStudentAccessScope($query);

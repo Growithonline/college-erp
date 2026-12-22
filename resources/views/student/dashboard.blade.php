@@ -351,6 +351,7 @@
         }
         .alert-pro.success { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
         .alert-pro.info    { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; }
+        .alert-pro.danger  { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
 
         /* ─── EDU TABLE ─── */
         .edu-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -490,6 +491,14 @@
     <div class="alert-pro info">
         <i class="bi bi-info-circle-fill" style="margin-top:1px;flex-shrink:0;"></i>
         <div>{{ session('info') }}</div>
+    </div>
+    @endif
+
+    @php $myBacklogs = $student->pendingBacklogs()->with('subject')->get(); @endphp
+    @if($myBacklogs->isNotEmpty())
+    <div class="alert-pro danger">
+        <i class="bi bi-journal-x" style="margin-top:1px;flex-shrink:0;"></i>
+        <div>Backlog pending in: {{ $myBacklogs->map(fn($b) => $b->subject?->name ?? 'Subject')->implode(', ') }}. No fee is charged for it.</div>
     </div>
     @endif
 

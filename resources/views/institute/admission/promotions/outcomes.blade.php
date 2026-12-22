@@ -99,6 +99,7 @@
                         <th>Session</th>
                         <th>Semester</th>
                         <th>Outcome</th>
+                        <th>Backlog</th>
                         <th class="text-end">Due</th>
                         <th>Updated By</th>
                         <th>Date</th>
@@ -139,6 +140,13 @@
                             <td>
                                 <span class="badge bg-dark-subtle text-dark border">{{ ucwords(str_replace('_', ' ', $outcome)) }}</span>
                             </td>
+                            <td>
+                                @forelse($student->pendingBacklogs as $b)
+                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger-subtle">{{ $b->subject?->name ?? 'Subject' }}</span>
+                                @empty
+                                    <span class="text-muted">—</span>
+                                @endforelse
+                            </td>
                             <td class="text-end">
                                 @if((float) ($log?->dues_carried_forward ?? 0) > 0)
                                     <span class="text-danger fw-semibold">₹ {{ number_format((float) $log->dues_carried_forward, 2) }}</span>
@@ -164,7 +172,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="15" class="text-center py-5 text-muted">
+                            <td colspan="16" class="text-center py-5 text-muted">
                                 <i class="bi bi-inboxes fs-2 d-block mb-2"></i>No final outcome students found
                             </td>
                         </tr>

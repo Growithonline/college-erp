@@ -208,7 +208,7 @@ class FeeCalculatorService
     //  Priority: specific > 'all'
     //  e.g. Regular+Center > Regular+all > all+Center > all+all
     // ════════════════════════════════════════════════════════════════════
-    private static function getCourseFeeRules(
+    public static function getCourseFeeRules(
         int $instituteId, int $sessionId, int $courseId,
         int $coursePart, int $semester,
         string $studentType, string $admissionSource,
@@ -277,6 +277,41 @@ class FeeCalculatorService
                 return $score;
             })->first();
         })->values();
+    }
+
+    /**
+     * The course fee rule that produced a collected fee item — the same match calculate() makes,
+     * re-run for the invoice's student/session/semester. Returns null when it cannot be told.
+     */
+    public static function resolveCourseRuleId(\App\Models\FeeInvoice $invoice, int $feeTypeId): ?int
+    {
+        $student = $invoice->student ?? $invoice->student()->first();
+        $course  = $student?->stream?->course;
+        if (!$student || !$course) {
+            return null;
+        }
+
+        $spy      = max(1, (int) $course->effectiveSemestersPerYear());
+        $sameSess = (int) $student->academic_session_id === (int) $invoice->academic_session_id;
+        $semester = (int) ($invoice->semester ?: ($sameSess ? $student->current_semester : 0));
+        // Same session: the student's year is what it was when the fee was collected. Older
+        // session (already promoted): derive the year from the invoice's absolute semester.
+        $part = ($sameSess && $student->coursePart)
+            ? (int) $student->coursePart->part_number
+            : ($semester > 0 ? (int) ceil($semester / $spy) : 0);
+        if ($semester <= 0 || $part <= 0) {
+            return null;
+        }
+
+        $rule = self::getCourseFeeRules(
+            (int) $invoice->institute_id, (int) $invoice->academic_session_id, (int) $course->id,
+            $part, $semester,
+            $student->student_type ?? 'regular', $student->admission_source ?? 'direct',
+            $student->category ?? 'general', $student->gender ?? 'male',
+            true, $spy
+        )->firstWhere('fee_type_id', $feeTypeId);
+
+        return $rule?->id;
     }
 
     // ════════════════════════════════════════════════════════════════════

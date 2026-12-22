@@ -240,6 +240,8 @@
 </div>
 @endif
 
+@include('institute.admission._backlog-warning', ['showBacklogHistory' => true])
+
 {{-- Credentials Reset Flash --}}
 @if(session('credentials_reset'))
 @php $cr = session('credentials_reset'); @endphp

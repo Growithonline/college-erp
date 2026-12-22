@@ -62,6 +62,22 @@ class CourseFeeRuleController extends Controller
                 ->orderBy('semester')
                 ->orderBy('fee_type_id')
                 ->get();
+
+            // Exact collection per rule — items are stamped with the rule at collection time
+            // (see FeeInvoiceItem::booted / fees:backfill-rule-ids), and invoices are per session.
+            $collected = \Illuminate\Support\Facades\DB::table('fee_invoice_items as i')
+                ->join('fee_invoices as inv', 'inv.id', '=', 'i.fee_invoice_id')
+                ->where('inv.institute_id', $instituteId)
+                ->where('inv.is_cancelled', false)
+                ->whereIn('i.course_fee_rule_id', $rules->pluck('id'))
+                ->groupBy('i.course_fee_rule_id')
+                ->selectRaw('i.course_fee_rule_id as rid, COALESCE(SUM(i.amount),0) as amt, COUNT(DISTINCT inv.student_id) as studs')
+                ->get()->keyBy('rid');
+
+            $rules->each(function ($rule) use ($collected) {
+                $rule->collected_amount   = round((float) ($collected[$rule->id]->amt ?? 0), 2);
+                $rule->collected_students = (int) ($collected[$rule->id]->studs ?? 0);
+            });
         }
 
         $feeTypes = FeeType::where(function ($q) use ($instituteId) {

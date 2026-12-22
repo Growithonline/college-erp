@@ -32,7 +32,7 @@ class FeeRuleSyncService
      */
     public static function run(int $instituteId, int $sessionId, array $opts, bool $apply): array
     {
-        $query = Student::with('stream')
+        $query = Student::with(['stream', 'coursePart'])
             ->where('institute_id', $instituteId)
             ->where('academic_session_id', $sessionId)
             ->where('status', 'active')
@@ -79,6 +79,9 @@ class FeeRuleSyncService
             'student_id' => (int) $student->id,
             'uid'        => $student->student_uid,
             'name'       => $student->name,
+            'class'      => $student->stream?->name ?? '',
+            'year'       => $student->coursePart?->part_name ?? '',
+            'sem'        => $student->current_semester,
             'fee'        => $fee,
             'result'     => $result,
             'diff'       => $diff,

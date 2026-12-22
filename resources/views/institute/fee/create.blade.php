@@ -597,6 +597,8 @@
     </div>
 </div>
 
+@include('institute.admission._backlog-warning')
+
 {{-- ── Library Fine Alert ────────────────────────────────────────────── --}}
 @if(isset($libraryFineData) && $libraryFineData)
 <div class="alert border-0 shadow-sm mb-4 p-0 overflow-hidden" style="border-left:4px solid #0891b2!important;">

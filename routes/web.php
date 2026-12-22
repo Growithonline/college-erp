@@ -831,6 +831,8 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
         // Short-term course completion (modular/certificate courses)
         Route::post('mark-complete/{student}', [PromotionController::class, 'markComplete'])->name('mark-complete');
         // Re-admission: reinstate a terminal student
+        Route::get ('readmit',                 [PromotionController::class, 'readmitIndex'])->name('readmit.index');
+        Route::get ('backlogs',                [PromotionController::class, 'backlogIndex'])->name('backlogs');
         Route::get ('readmit/{student}',       [PromotionController::class, 'readmitForm'])->name('readmit');
         Route::post('readmit/{student}',       [PromotionController::class, 'readmit'])    ->name('readmit.do');
     });
@@ -1308,6 +1310,8 @@ Route::prefix('staff')->name('staff.')->group(function () {
             Route::post('identity/{identity}',     [PromotionController::class, 'identityUpdate'])     ->name('identity.update');
             Route::post('identity-bulk',           [PromotionController::class, 'identityBulkUpdate']) ->name('identity.bulk');
             Route::post('mark-complete/{student}', [PromotionController::class, 'markComplete'])       ->name('mark-complete');
+            Route::get ('readmit',                 [PromotionController::class, 'readmitIndex'])     ->name('readmit.index');
+            Route::get ('backlogs',                [PromotionController::class, 'backlogIndex'])     ->name('backlogs');
             Route::get ('readmit/{student}',       [PromotionController::class, 'readmitForm'])      ->name('readmit');
             Route::post('readmit/{student}',       [PromotionController::class, 'readmit'])          ->name('readmit.do');
         });

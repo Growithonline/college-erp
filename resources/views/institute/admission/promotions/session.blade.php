@@ -91,7 +91,7 @@
                     <select name="to_session_id" class="form-select form-select-sm">
                         <option value="">— Not Required (last year / terminal) —</option>
                         @if($nextSession)
-                            <option value="{{ $nextSession->id }}" {{ $toSessionId == $nextSession->id ? 'selected' : '' }}>{{ $nextSession->name }} (next session)</option>
+                            <option value="{{ $nextSession->id }}" selected>{{ $nextSession->name }} (next session)</option>
                         @endif
                     </select>
                 </div>
@@ -105,6 +105,9 @@
                         <option value="passed_out">Passed Out (final year only)</option>
                     </select>
                     <div id="outcomeHint" class="mt-1" style="font-size:11px;color:#6b7280;"></div>
+                    <div id="finalYearWarning" class="alert alert-warning py-1 px-2 mt-1 mb-0" style="display:none;font-size:11px;">
+                        <i class="bi bi-exclamation-triangle-fill me-1"></i>Selection includes final-year students: they will be marked <strong>Failed / Backlog</strong> (no year-back, no session move), not promoted. Promote them in a separate batch if that is not intended.
+                    </div>
                 </div>
                 <div class="col-md-1">
                     <label class="form-label small fw-semibold">Selected</label>
@@ -121,7 +124,7 @@
                 <div class="col-12" id="backlogSubjectsSection" style="display:none;">
                     <label class="form-label small fw-semibold">
                         <i class="bi bi-journal-x me-1 text-warning"></i>Backlog Subjects
-                        <span class="text-muted fw-normal" style="font-size:10px;">(select subjects the student failed)</span>
+                        <span class="text-danger fw-normal" style="font-size:10px;">(required — select the subjects the student failed)</span>
                     </label>
                     <div id="backlogSubjectsContainer" class="p-2 rounded border bg-light"
                          style="max-height:160px;overflow-y:auto;font-size:12px;">
@@ -130,9 +133,9 @@
                 </div>
 
                 <div class="col-12 small text-muted">
-                    <strong>Promote:</strong> advances to next year in selected session. &nbsp;
-                    <strong>Backlog:</strong> advances but backlog subjects are recorded. &nbsp;
-                    <strong>Fail:</strong> year-back — same year, new session. &nbsp;
+                    <strong>Promote:</strong> advances to next year in selected session (final-year students become Passed Out). &nbsp;
+                    <strong>Backlog:</strong> advances but backlog subjects are recorded (final-year students are marked Backlog, no session move). &nbsp;
+                    <strong>Fail:</strong> year-back — same year, new session (final-year students are marked Failed, no year-back). &nbsp;
                     <strong>Drop:</strong> student leaves (no session move). &nbsp;
                     <strong>Passed Out:</strong> final-year graduation.
                     Outstanding dues are carried forward to the new session wallet.
@@ -241,7 +244,7 @@
                             $student->stream?->course?->effectiveSemestersPerYear() ?? 0
                         );
                     @endphp
-                    <tr data-stream-year="{{ $student->course_stream_id }}_{{ $student->coursePart?->year_number }}">
+                    <tr data-stream-year="{{ $student->course_stream_id }}_{{ $student->coursePart?->year_number }}" @if($student->is_final_year) data-final="1" @endif>
                         <td class="ps-3">
                             <input type="checkbox" class="form-check-input student-cb"
                                    value="{{ $student->id }}" onchange="onCbChange()">
@@ -253,6 +256,7 @@
                         </td>
                         <td>
                             <div class="fw-semibold">{{ $student->name }}</div>
+                            @include('institute.admission.promotions._backlog-clear')
                         </td>
                         <td class="small">{{ $student->father_name ?: '-' }}</td>
                         <td class="small">{{ $student->mother_name ?: '-' }}</td>
@@ -310,14 +314,22 @@ const subjectsByStreamYear = @json($subjectsByStreamYear ?? []);
 
 const outcomeHints = {
     '':          '',
-    'backlog':   'Student advances to next year. Backlog subjects are recorded and carried forward.',
-    'failed':    'Year-back: student repeats the same year in the selected session.',
+    'backlog':   'Student advances to next year. Backlog subjects are recorded and carried forward. Final-year students are marked Backlog instead (no session move).',
+    'failed':    'Year-back: student repeats the same year in the selected session. Final-year students are marked Failed instead (no year-back).',
     'dropped':   'Student is marked as dropped. No session move; outstanding dues stay.',
     'passed_out':'Final-year graduation. Student status updated to Passed Out.',
 };
 
+function updateFinalYearWarning() {
+    const outcome = document.getElementById('completion_status')?.value;
+    const show = (outcome === 'failed' || outcome === 'backlog')
+        && Array.from(document.querySelectorAll('.student-cb:checked')).some(cb => cb.closest('tr').dataset.final);
+    document.getElementById('finalYearWarning').style.display = show ? '' : 'none';
+}
+
 function onOutcomeChange(val) {
     document.getElementById('outcomeHint').textContent = outcomeHints[val] || '';
+    updateFinalYearWarning();
     const section = document.getElementById('backlogSubjectsSection');
     if (val === 'backlog') {
         section.style.removeProperty('display');
@@ -374,6 +386,7 @@ function onCbChange() {
     if (count > 0) {
         document.getElementById('promotePanel').style.removeProperty('display');
     }
+    updateFinalYearWarning();
     // Refresh backlog subjects list when selection changes
     const outcome = document.getElementById('completion_status')?.value;
     if (outcome === 'backlog') refreshBacklogSubjects();
@@ -404,6 +417,9 @@ document.getElementById('promoteForm').addEventListener('submit', function() {
     inputs.innerHTML = '';
     document.querySelectorAll('.student-cb:checked').forEach(cb => {
         inputs.innerHTML += `<input type="hidden" name="student_ids[]" value="${cb.value}">`;
+        cb.closest('tr').querySelectorAll('.clear-backlog-cb:checked').forEach(b => {
+            inputs.innerHTML += `<input type="hidden" name="clear_backlog_ids[]" value="${b.value}">`;
+        });
     });
     // Prevent a double-click from firing two overlapping promote requests for the
     // same students.

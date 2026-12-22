@@ -289,6 +289,11 @@ class Student extends Authenticatable
     }
     public function educationDetails() { return $this->hasMany(StudentEducationDetail::class); }
 
+    // Backlog subjects (informational, no fee). Pending = not cleared yet.
+    public function backlogs()        { return $this->hasMany(StudentBacklog::class); }
+    public function pendingBacklogs() { return $this->hasMany(StudentBacklog::class)->whereNull('cleared_at'); }
+    public function subjectDrops()    { return $this->hasMany(StudentSubjectDrop::class); }
+
     // ── Subject Relations ────────────────────────────────────────────────
     public function studentSubjects()
     {

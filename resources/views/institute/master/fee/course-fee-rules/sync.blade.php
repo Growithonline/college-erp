@@ -93,12 +93,15 @@
     <div class="table-responsive">
         <table class="table table-sm table-hover mb-0 align-middle">
             <thead class="table-light">
-                <tr><th>Student</th><th>Fee</th><th class="text-end">Change</th><th>Result</th><th>Detail</th></tr>
+                <tr><th>Student</th><th>Class</th><th>Year</th><th>Sem</th><th>Fee</th><th class="text-end">Change</th><th>Result</th><th>Detail</th></tr>
             </thead>
             <tbody>
                 @foreach($report['rows'] as $r)
                 <tr class="{{ $r['result'] === 'OK' ? '' : 'table-warning' }}">
                     <td>{{ $r['name'] }} <small class="text-muted">{{ $r['uid'] }}</small></td>
+                    <td>{{ $r['class'] ?: '—' }}</td>
+                    <td>{{ $r['year'] ?: '—' }}</td>
+                    <td>{{ $r['sem'] ?: '—' }}</td>
                     <td>{{ $r['fee'] }}</td>
                     <td class="text-end {{ $r['diff'] > 0 ? 'text-danger' : 'text-success' }}">
                         {{ $r['diff'] != 0.0 ? ($r['diff'] > 0 ? '+' : '−') . '₹' . number_format(abs($r['diff']), 2) : '' }}

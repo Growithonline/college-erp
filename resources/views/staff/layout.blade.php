@@ -136,6 +136,12 @@
                            href="{{ route($authGuard.'.admissions.lateral-entry') }}">
                         <i class="bi bi-arrow-repeat"></i> Lateral Entry
                     </a></li>
+                    @if($authUser->hasPermission('student_promote'))
+                    <li><a class="nav-link {{ request()->routeIs('staff.admissions.promote.readmit*') ? 'active' : '' }}"
+                           href="{{ route('staff.admissions.promote.readmit.index') }}">
+                        <i class="bi bi-person-check"></i> Re-Admission
+                    </a></li>
+                    @endif
                     @endif
                     @if($authGuard !== 'partner')
                     <li><a class="nav-link {{ request()->routeIs($authGuard.'.admissions.create') ? 'active' : '' }}"
@@ -198,6 +204,10 @@
                                 <li><a class="nav-link {{ request()->routeIs('staff.admissions.promote.passed-out-students') ? 'active' : '' }}"
                                        href="{{ route('staff.admissions.promote.passed-out-students') }}">
                                     <i class="bi bi-patch-check text-success"></i> Passed Out Students
+                                </a></li>
+                                <li><a class="nav-link {{ request()->routeIs('staff.admissions.promote.backlogs') ? 'active' : '' }}"
+                                       href="{{ route('staff.admissions.promote.backlogs') }}">
+                                    <i class="bi bi-journal-x text-danger"></i> Backlog Students
                                 </a></li>
                                 <li><a class="nav-link {{ request()->routeIs('staff.admissions.promote.identity*') ? 'active' : '' }}"
                                        href="{{ route('staff.admissions.promote.identity') }}">
