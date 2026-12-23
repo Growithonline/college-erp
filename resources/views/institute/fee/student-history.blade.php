@@ -532,6 +532,8 @@
 </div>
 
 {{-- ── Cancel Modal ── --}}
+@include('institute.fee._legacy-receipts')
+
 <div class="modal fade" id="cancelModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg" style="border-radius:12px;overflow:hidden;">

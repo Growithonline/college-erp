@@ -76,6 +76,8 @@ class Student extends Authenticatable
     public function session()          { return $this->belongsTo(AcademicSession::class, 'academic_session_id'); }
     public function stream()           { return $this->belongsTo(CourseStream::class, 'course_stream_id'); }
     public function previousStudent()  { return $this->belongsTo(self::class, 'previous_student_id'); }
+    // Receipts issued by the institute's previous system (read-only record, not FeeInvoice).
+    public function legacyReceipts()   { return $this->hasMany(StudentLegacyReceipt::class); }
     public function coursePart()       { return $this->belongsTo(CoursePart::class, 'course_part_id'); }
     public function feePlan()          { return $this->belongsTo(\App\Models\FeePlan::class); }
     public function admittedBy()       { return $this->belongsTo(\App\Models\StaffMember::class, 'admitted_by_staff_id'); }

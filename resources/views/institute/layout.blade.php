@@ -566,6 +566,10 @@
                            href="{{ route('admissions.bulk-import.pending.index') }}">
                         <i class="bi bi-hourglass-split text-warning"></i> Bulk Import Pending Review
                     </a></li>
+                    <li><a class="nav-link {{ request()->routeIs('admissions.legacy-receipts.*') ? 'active' : '' }}"
+                           href="{{ route('admissions.legacy-receipts.index') }}">
+                        <i class="bi bi-receipt-cutoff text-primary"></i> Import Old Receipts
+                    </a></li>
                 </ul>
             </div>
         </li>

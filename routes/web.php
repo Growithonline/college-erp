@@ -33,6 +33,8 @@ use App\Http\Controllers\Institute\Master\CourseDocumentFeeController;
 use App\Http\Controllers\Institute\Admission\AdmissionController;
 use App\Http\Controllers\Institute\Admission\EnquiryController;
 use App\Http\Controllers\Institute\Admission\StudentBulkImportController;
+use App\Http\Controllers\Institute\Admission\LegacyReceiptImportController;
+use App\Http\Controllers\Institute\Fee\LegacyReceiptPrintController;
 use App\Http\Controllers\Institute\Admission\BulkImportApprovalController;
 use App\Http\Controllers\Institute\Admission\StudentPromoteController;
 use App\Http\Controllers\Institute\Admission\PromotionController;
@@ -472,6 +474,8 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
         Route::get('/export',                      [FeeCollectionController::class, 'export'])->name('export');
         Route::get('/{student}/history',           [FeeCollectionController::class, 'studentHistory'])->name('student-history');
         Route::get('/{student}/history/print',     [FeeCollectionController::class, 'historyPrint'])->name('history-print');
+        Route::get('/{student}/legacy-receipts/print',        [LegacyReceiptPrintController::class, 'all'])->name('legacy-receipts-print');
+        Route::get('/{student}/legacy-receipt/{receipt}',     [LegacyReceiptPrintController::class, 'show'])->name('legacy-receipt-print');
         Route::get('/{student}/statement',         [\App\Http\Controllers\Institute\Fee\StudentFeeStatementController::class, 'show'])->name('student-statement');
         Route::get('/{student}/statement/pdf',     [\App\Http\Controllers\Institute\Fee\StudentFeeStatementController::class, 'pdf'])->name('student-statement-pdf');
         Route::get('/{student}/receipt/{invoice}', [FeeCollectionController::class, 'receipt'])->name('receipt');
@@ -855,6 +859,17 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
         Route::get('/template',  [StudentBulkImportController::class, 'downloadTemplate'])->name('template');
         Route::post('/preview',  [StudentBulkImportController::class, 'preview'])->name('preview');
         Route::post('/import',   [StudentBulkImportController::class, 'import'])->name('import');
+    });
+
+    // Import Old Receipts — receipts from the previous fee system, attached to students as a
+    // read-only record (never a FeeInvoice).
+    Route::prefix('admissions/legacy-receipts')->name('admissions.legacy-receipts.')->middleware('throttle:30,1')->group(function () {
+        Route::get('/',                  [LegacyReceiptImportController::class, 'index'])->name('index');
+        Route::get('/template',          [LegacyReceiptImportController::class, 'template'])->name('template');
+        Route::post('/preview',          [LegacyReceiptImportController::class, 'preview'])->name('preview');
+        Route::get('/problems/{token}',  [LegacyReceiptImportController::class, 'problems'])->name('problems');
+        Route::post('/import',           [LegacyReceiptImportController::class, 'import'])->name('import');
+        Route::delete('/batch/{batch}',  [LegacyReceiptImportController::class, 'destroyBatch'])->name('batch.destroy');
     });
 
     // Bulk Import Pending Review — fee-history approval for students created by Bulk
@@ -1354,6 +1369,8 @@ Route::prefix('staff')->name('staff.')->group(function () {
         Route::get('fee/history',                     [StaffFeeController::class, 'index'])->name('fee.index');
         Route::get('fee/{student}/history',           [StaffFeeController::class, 'studentHistory'])->name('fee.student-history');
         Route::get('fee/{student}/history/print',     [StaffFeeController::class, 'historyPrint'])->name('fee.history-print');
+        Route::get('fee/{student}/legacy-receipts/print',    [LegacyReceiptPrintController::class, 'all'])->name('fee.legacy-receipts-print');
+        Route::get('fee/{student}/legacy-receipt/{receipt}', [LegacyReceiptPrintController::class, 'show'])->name('fee.legacy-receipt-print');
         Route::get('fee/{student}/statement',         [\App\Http\Controllers\Institute\Fee\StudentFeeStatementController::class, 'show'])->name('fee.student-statement');
         Route::get('fee/{student}/statement/pdf',     [\App\Http\Controllers\Institute\Fee\StudentFeeStatementController::class, 'pdf'])->name('fee.student-statement-pdf');
         Route::get('fee/{student}/wallet',            [StaffFeeController::class, 'studentWallet'])->name('fee.wallet.student');

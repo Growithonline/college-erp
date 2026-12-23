@@ -259,7 +259,16 @@ class BulkImportApprovalController extends Controller
         // Warn up front (approval is NOT blocked) when the accounting books can't record the dues.
         $accountingIssue = JournalService::bulkImportOpeningBalanceIssue((int) $student->institute_id);
 
-        return view('institute.admission.bulk-import-pending-show', compact('student', 'periods', 'sessions', 'accountingIssue'));
+        // Receipts already imported from the old system for this student (record only) — shown
+        // next to the periods so the reviewer can see what was actually paid before deciding the due.
+        $legacyBySession = \App\Models\StudentLegacyReceipt::where('student_id', $student->id)
+            ->where('institute_id', $student->institute_id)
+            ->selectRaw("COALESCE(session_name, 'Session not given') as session_name, COUNT(*) as receipts, SUM(paid_amount) as paid")
+            ->groupBy('session_name')
+            ->orderBy('session_name')
+            ->get();
+
+        return view('institute.admission.bulk-import-pending-show', compact('student', 'periods', 'sessions', 'accountingIssue', 'legacyBySession'));
     }
 
     // ── Approve: record each past semester's still-outstanding due (carried

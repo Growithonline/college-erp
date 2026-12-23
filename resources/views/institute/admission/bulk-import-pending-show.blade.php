@@ -68,6 +68,23 @@
     </div>
 </div>
 
+@if($legacyBySession->isNotEmpty())
+    <div class="card border-0 shadow-sm mb-3" style="border-left:4px solid #f59e0b !important;">
+        <div class="card-body py-3">
+            <div class="fw-semibold mb-1"><i class="bi bi-receipt-cutoff text-warning me-1"></i> Old-system receipts found for this student</div>
+            <div class="small text-muted mb-2">Reference only — what was actually paid before joining this system. It does not fill in or change the due below.</div>
+            <div class="d-flex flex-wrap gap-2">
+                @foreach($legacyBySession as $lg)
+                    <span class="badge bg-light text-dark border fs-6 fw-normal">
+                        {{ $lg->session_name }}: <strong>₹{{ number_format((float) $lg->paid, 2) }}</strong> paid
+                        <span class="text-muted">({{ $lg->receipts }} receipt{{ $lg->receipts > 1 ? 's' : '' }})</span>
+                    </span>
+                @endforeach
+            </div>
+        </div>
+    </div>
+@endif
+
 <form method="POST" action="{{ route('admissions.bulk-import.pending.approve', $student->id) }}" id="approveForm">
     @csrf
 
