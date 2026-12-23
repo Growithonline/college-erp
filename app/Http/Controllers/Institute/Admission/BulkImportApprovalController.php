@@ -149,7 +149,7 @@ class BulkImportApprovalController extends Controller
     {
         return AcademicSession::where('institute_id', $instituteId)
             ->orderBy('start_date')
-            ->get(['id', 'name', 'start_date']);
+            ->get(['id', 'name', 'start_date', 'end_date']);
     }
 
     // ── Compute the past semesters/years this student needs fee-history reviewed
@@ -209,7 +209,9 @@ class BulkImportApprovalController extends Controller
             try {
                 $feeData = FeeCalculatorService::calculate(
                     instituteId:      (int) $student->institute_id,
-                    sessionId:        (int) $student->academic_session_id,
+                    // The period's own session (fee rules differ year to year); falls back to
+                    // the student's current session when no mapping could be guessed.
+                    sessionId:        (int) ($suggestedSession?->id ?? $student->academic_session_id),
                     courseId:         $course->id,
                     coursePart:       $yearNumber,
                     semester:         $p,
@@ -293,7 +295,8 @@ class BulkImportApprovalController extends Controller
             'periods.*.due_date.before_or_equal' => 'Date cannot be in the future.',
         ]);
 
-        $instituteSessionIds = $this->sessionsForInstitute((int) $student->institute_id)->pluck('id')->flip();
+        $instituteSessions = $this->sessionsForInstitute((int) $student->institute_id)->keyBy('id');
+        $instituteSessionIds = $instituteSessions->keys()->flip();
 
         // A semester with any due at all must have a confirmed academic session (its
         // opening balance is recognized against that session's own books) — checked
@@ -324,12 +327,38 @@ class BulkImportApprovalController extends Controller
                 }
             }
 
+            // The accounting entry is booked in the chosen session, so its date must fall inside
+            // that session. With no date entered, the entry is dated at the session's end
+            // (capped at today) instead of today — otherwise a past session would get a
+            // present-day entry.
+            $dueDate = $row['due_date'] ?: null;
+            $journalDate = $dueDate;
+            if ($dueAmount > 0) {
+                $sess  = $instituteSessions[$sessionId];
+                $start = $sess->start_date ? \Carbon\Carbon::parse($sess->start_date)->startOfDay() : null;
+                $end   = $sess->end_date ? \Carbon\Carbon::parse($sess->end_date)->endOfDay() : null;
+
+                if ($dueDate) {
+                    $d = \Carbon\Carbon::parse($dueDate);
+                    if (($start && $d->lt($start)) || ($end && $d->gt($end))) {
+                        return back()->withErrors([
+                            'periods' => "{$period['label']}: the date {$d->format('d/m/Y')} is outside the selected session \"{$sess->name}\" ("
+                                . ($start?->format('d/m/Y') ?? '?') . ' – ' . ($end?->format('d/m/Y') ?? '?')
+                                . '). Pick the correct session or change the date.',
+                        ])->withInput();
+                    }
+                } elseif ($end) {
+                    $journalDate = ($end->isFuture() ? now() : $end)->toDateString();
+                }
+            }
+
             $periodResults[$n] = [
-                'label'      => $period['label'],
-                'total_fee'  => $totalFee,
-                'due'        => $dueAmount,
-                'due_date'   => $row['due_date'] ?: null,
-                'session_id' => $sessionId,
+                'label'        => $period['label'],
+                'total_fee'    => $totalFee,
+                'due'          => $dueAmount,
+                'due_date'     => $dueDate,
+                'journal_date' => $journalDate,
+                'session_id'   => $sessionId,
             ];
         }
 
@@ -436,7 +465,7 @@ class BulkImportApprovalController extends Controller
                 // showing up correctly in Trial Balance / Balance Sheet.
                 // Never blocks approval: a failure (e.g. missing account) is only collected
                 // and reported as a warning after the approval below.
-                $entry = JournalService::safePostBulkImportOpeningBalance($student, $n, $result['label'], $due, $sessionId, $dueDate);
+                $entry = JournalService::safePostBulkImportOpeningBalance($student, $n, $result['label'], $due, $sessionId, $result['journal_date'] ?? $dueDate);
                 if (!$entry) {
                     $journalFailures[] = $result['label'] . ' (₹' . number_format($due, 2) . ')';
                 }
