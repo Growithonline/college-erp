@@ -29,7 +29,7 @@ class LegacyReceiptPrintController extends Controller
 
     private function viewData(Student $student, bool $isStaff, $receipts, bool $single): array
     {
-        $student->load(['stream.course', 'session']);
+        $student->load(['stream.course', 'session', 'currentAcademicIdentity']);
 
         return [
             'student'    => $student,
