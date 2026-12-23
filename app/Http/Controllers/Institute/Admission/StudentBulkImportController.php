@@ -19,12 +19,16 @@ use App\Services\WalletService;
 use App\Support\StudentSnapshotBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class StudentBulkImportController extends Controller
@@ -38,6 +42,15 @@ class StudentBulkImportController extends Controller
     // validation as a real student (it uses a real course/stream from the institute).
     private const EXAMPLE_NAME   = 'Rahul Sharma';
     private const EXAMPLE_MOBILE = '9876543210';
+
+    // Template columns (0-based, header order) that hold identifiers / phone numbers / pincodes:
+    // the template formats them as Text and the importer reads their exact value, so Excel
+    // can never turn e.g. a 12-digit Aadhar into "1.23457E+11". UID, Mobile, Enrollment, Roll,
+    // UIN, Exam Form, Institute Form, SR, Reference, Father/Mother/Guardian Mobile, Aadhar,
+    // APAAR, Perm/Comm Pincode, Scholarship Ref.
+    private const TEXT_COLUMNS = [0, 2, 6, 7, 8, 9, 10, 11, 12, 19, 22, 25, 35, 36, 44, 52, 58];
+    private const TEXT_FORMAT_ROWS = 1000;
+    private const MAX_FIXED_LENGTH = 255; // plain varchar(255) columns
 
     private const RELIGION_OPTIONS = ['hindu', 'muslim', 'sikh', 'christian', 'jain', 'parsi', 'buddhist', 'others'];
     private const GUARDIAN_RELATION_OPTIONS = ['father', 'mother', 'uncle', 'aunt', 'brother', 'sister', 'grandfather', 'grandmother', 'others'];
@@ -65,18 +78,51 @@ class StudentBulkImportController extends Controller
         abort_if(!$staff->hasPermission('admission_add'), 403, 'You are not allowed to bulk-import students.');
     }
 
-    // Strip leading formula-trigger characters so a value like
-    // =HYPERLINK(...) can't execute if this data is later opened in Excel.
-    // A plain number ("-500") or comma-separated list of numbers ("-500,300") is data,
-    // not a formula: its sign is kept so the negative-amount checks can still catch it
-    // (stripping it would silently turn a −500 into a +500 due).
+    // Defuse spreadsheet formula injection (=HYPERLINK(...), @SUM(...), +cmd|...) if this data is
+    // later opened in Excel, without damaging ordinary text. "=" and "@" never start real names
+    // or addresses, so they are always stripped. A leading "+"/"-" is only stripped when the value
+    // also carries formula syntax (parentheses, pipe, "!", comparison/backslash characters) — so
+    // "-Near Temple" or "+91 98765 43210" survive. A plain number ("-500") or a comma-separated
+    // list of numbers ("-500,300") is data: its sign is kept so the negative-amount checks can
+    // still catch it (stripping it would silently turn a -500 into a +500 due).
     private function sanitizeCell(string $value): string
     {
         $value = trim(strip_tags($value));
         if (is_numeric($value) || preg_match('/^[+-]?\d+(?:\.\d+)?(?:\s*,\s*[+-]?\d+(?:\.\d+)?)*$/', $value)) {
             return $value;
         }
-        return preg_replace('/^[=+\-@]+/', '', $value);
+        // Only symbols (a lone "-" typed as "blank") is not data.
+        if (preg_match('/^[+\-=@\s]+$/', $value)) {
+            return '';
+        }
+        $value = preg_replace('/^[=@]+/', '', $value);
+        if (preg_match('/^[+\-]/', $value) && preg_match('/[()|!<>=\\\\]/', $value)) {
+            $value = preg_replace('/^[+\-]+/', '', $value);
+        }
+        return trim($value);
+    }
+
+    // "" -> null, but unlike `$v ?: null` a legitimate "0" is kept.
+    private static function nullIfEmpty(string $value): ?string
+    {
+        return $value === '' ? null : $value;
+    }
+
+    // Exact text of an identifier-style cell. toArray() hands back the *formatted* value, which
+    // for a number typed into a General-format cell can be scientific notation or lose digits;
+    // the raw value is the truth. Whole numbers are written out in full.
+    private function exactText(mixed $raw, mixed $formatted): string
+    {
+        if (is_int($raw)) {
+            return (string) $raw;
+        }
+        if (is_float($raw) && is_finite($raw) && floor($raw) === $raw && abs($raw) < 1e15) {
+            return sprintf('%.0f', $raw);
+        }
+        if (is_string($raw)) {
+            return $raw;
+        }
+        return (string) ($formatted ?? '');
     }
 
     // Truncation-safe guard for fixed-length varchar columns: a longer value would
@@ -279,8 +325,21 @@ class StudentBulkImportController extends Controller
             'BK' => '',
         ];
 
+        // Identifier / phone / pincode columns are Text-formatted for the whole data area, and
+        // the sample values are written as real strings (a numeric-looking string would
+        // otherwise be converted to a number again by the default value binder).
+        $textCols = array_map(fn($i) => Coordinate::stringFromColumnIndex($i + 1), self::TEXT_COLUMNS);
+        foreach ($textCols as $col) {
+            $sheet->getStyle($col . '2:' . $col . self::TEXT_FORMAT_ROWS)
+                ->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
+        }
+
         foreach ($example as $col => $val) {
-            $sheet->setCellValue($col . '2', $val);
+            if (in_array($col, $textCols, true) && $val !== '') {
+                $sheet->setCellValueExplicit($col . '2', (string) $val, DataType::TYPE_STRING);
+            } else {
+                $sheet->setCellValue($col . '2', $val);
+            }
         }
 
         $sheet->getStyle('A2:' . $lastCol . '2')->applyFromArray([
@@ -290,7 +349,7 @@ class StudentBulkImportController extends Controller
 
         // Warning notice row
         $sheet->mergeCells('A3:' . $lastCol . '3');
-        $sheet->setCellValue('A3', '⚠ This is an EXAMPLE row. Delete rows 2 and 3 before uploading. Fill actual student data from row 2.');
+        $sheet->setCellValue('A3', '⚠ Row 2 is only a SAMPLE and this yellow line (row 3) is a notice. DELETE BOTH rows, then type the real student data starting from row 2.');
         $sheet->getStyle('A3')->applyFromArray([
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['argb' => 'FFFEF3C7']],
             'font' => ['bold' => true, 'color' => ['argb' => 'FF92400E'], 'size' => 10],
@@ -380,12 +439,13 @@ class StudentBulkImportController extends Controller
             ['IMPORTANT RULES',             ''],
             ['',                            '1. Columns marked with * are REQUIRED — a row missing these cannot be imported.'],
             ['',                            '2. DO NOT change column header names or order.'],
-            ['',                            '3. DELETE the example rows (row 2–3) before uploading — the sample student (' . self::EXAMPLE_NAME . ') is rejected if left in.'],
+            ['',                            '3. DELETE the sample row (row 2) and the yellow notice row (row 3) before uploading — the sample student (' . self::EXAMPLE_NAME . ') is rejected if left in.'],
             ['',                            '4. Maximum ' . self::MAX_ROWS . ' data rows per file.'],
             ['',                            '5. File size must be under ' . self::MAX_FILE_MB . ' MB.'],
             ['',                            '6. Accepted formats: .xlsx, .xls only.'],
             ['',                            '7. Duplicate Student UID / Roll No / Enrollment No / UIN / Exam Form No are flagged as minor issues — you choose at preview time whether to still import that row.'],
             ['',                            '8. If Student UID is left blank (or is a duplicate), the system generates one automatically.'],
+            ['',                            '8a. Identifier columns (UID, Mobile, Enrollment/Roll/UIN/Exam Form/SR/Reference No, parent mobiles, Aadhar, APAAR, Pincodes) are pre-formatted as TEXT — keep them as Text so long numbers and leading zeros are not changed by Excel.'],
             ['',                            '9. Re-uploading a file that still has already-imported rows in it: if the same Name + Mobile already exists, it is flagged as a "possible duplicate" minor issue — remove those rows or leave "Import Anyway" unchecked to skip them.'],
             ['',                            ''],
             ['FEE HISTORY REVIEW',           ''],
@@ -425,6 +485,7 @@ class StudentBulkImportController extends Controller
         ]);
 
         $instituteId = $this->instituteId();
+        @set_time_limit(300); // parsing + validating up to MAX_ROWS rows
 
         // Verify session belongs to this institute
         $session = AcademicSession::where('id', $request->session_id)
@@ -447,6 +508,8 @@ class StudentBulkImportController extends Controller
             // sheets were reordered. Read the template's own sheet, first sheet as fallback.
             $sheet   = $spreadsheet->getSheetByName(self::TEMPLATE_SHEET) ?? $spreadsheet->getSheet(0);
             $rawRows = $sheet->toArray(null, true, true, false);
+            // Unformatted twin of the same grid — used for identifier columns (see TEXT_COLUMNS).
+            $exactRows = $sheet->toArray(null, true, false, false);
         } catch (\Throwable $e) {
             return back()->withErrors(['file' => 'Could not read file. Make sure it is a valid Excel file.']);
         }
@@ -457,6 +520,7 @@ class StudentBulkImportController extends Controller
 
         // Remove header row
         array_shift($rawRows);
+        array_shift($exactRows);
 
         // Filter out completely empty rows. Keys are deliberately preserved (no
         // array_values): after the header shift, key 0 == Excel row 2, so the key still
@@ -465,6 +529,19 @@ class StudentBulkImportController extends Controller
             $rawRows,
             fn($r) => !empty(array_filter(array_map('strval', $r), fn($v) => trim($v) !== ''))
         );
+
+        // The template's yellow "EXAMPLE row" notice (row 3) is not student data — ignore it if
+        // it was left in, instead of reporting it as an invalid row.
+        $dataRows = array_filter($dataRows, fn($r) => !str_starts_with(trim((string) ($r[0] ?? '')), '⚠'));
+
+        // Identifier columns: take the exact raw value, not Excel's display format.
+        foreach ($dataRows as $k => $r) {
+            foreach (self::TEXT_COLUMNS as $i) {
+                if (array_key_exists($i, $exactRows[$k] ?? [])) {
+                    $dataRows[$k][$i] = $this->exactText($exactRows[$k][$i], $r[$i] ?? null);
+                }
+            }
+        }
 
         if (empty($dataRows)) {
             return back()->withErrors(['file' => 'No data rows found. Please fill in student data and remove example rows.']);
@@ -689,7 +766,7 @@ class StudentBulkImportController extends Controller
             // duplicate here just means that specific identifier gets dropped
             // (Student UID auto-regenerates; the rest are left blank) rather
             // than blocking the whole student from being imported.
-            $cleanUid = $uid ?: null;
+            $cleanUid = $this->fitLength($uid, self::MAX_FIXED_LENGTH, 'Student UID', $softErrors);
             if ($cleanUid !== null) {
                 if (isset($existingUids[$cleanUid])) {
                     $softErrors[] = "Student UID \"{$cleanUid}\" already exists — a new one will be auto-generated";
@@ -700,7 +777,7 @@ class StudentBulkImportController extends Controller
                 }
             }
 
-            $cleanRoll = $rollNo ?: null;
+            $cleanRoll = $this->fitLength($rollNo, self::MAX_FIXED_LENGTH, 'Roll No', $softErrors);
             if ($cleanRoll !== null) {
                 if (isset($existingRolls[$cleanRoll])) {
                     $softErrors[] = "Roll No \"{$cleanRoll}\" already exists in the system";
@@ -711,7 +788,7 @@ class StudentBulkImportController extends Controller
                 }
             }
 
-            $cleanEnroll = $enrollNo ?: null;
+            $cleanEnroll = $this->fitLength($enrollNo, self::MAX_FIXED_LENGTH, 'Enrollment No', $softErrors);
             if ($cleanEnroll !== null) {
                 if (isset($existingEnrolls[$cleanEnroll])) {
                     $softErrors[] = "Enrollment No \"{$cleanEnroll}\" already exists in the system";
@@ -722,7 +799,7 @@ class StudentBulkImportController extends Controller
                 }
             }
 
-            $cleanUin = $uinNo ?: null;
+            $cleanUin = self::nullIfEmpty($uinNo);
             if ($cleanUin !== null) {
                 if (isset($existingUins[$cleanUin])) {
                     $softErrors[] = "UIN No \"{$cleanUin}\" already exists in the system";
@@ -733,7 +810,7 @@ class StudentBulkImportController extends Controller
                 }
             }
 
-            $cleanExamForm = $examFormNo ?: null;
+            $cleanExamForm = self::nullIfEmpty($examFormNo);
             if ($cleanExamForm !== null) {
                 if (isset($existingExamForms[$cleanExamForm])) {
                     $softErrors[] = "Exam Form No \"{$cleanExamForm}\" already exists in the system";
@@ -921,6 +998,7 @@ class StudentBulkImportController extends Controller
             $commPinNorm      = $this->fitLength($commPin, 10, 'Comm Pincode', $softErrors);
             $examFormNorm     = $this->fitLength($examFormNo, 50, 'Exam Form No', $softErrors);
             $uinNorm          = $this->fitLength($uinNo, 50, 'UIN No', $softErrors);
+            $srNorm           = $this->fitLength($srNo, self::MAX_FIXED_LENGTH, 'SR No', $softErrors);
             $instFormNorm     = $this->fitLength($instFormNo, 50, 'Institute Form No', $softErrors);
             $refNorm          = $this->fitLength($refNo, 100, 'Reference No', $softErrors);
 
@@ -971,25 +1049,25 @@ class StudentBulkImportController extends Controller
                 'current_semester'         => $sem,
                 'year_number'              => $yearNumber,
                 'subject_role_rows'        => $subjectRoleRows,
-                'enrollment_no'            => $enrollNo ?: null,
-                'roll_no'                  => $rollNo ?: null,
+                'enrollment_no'            => $cleanEnroll,
+                'roll_no'                  => $cleanRoll,
                 'uin_no'                   => $uinNorm,
                 'exam_form_no'             => $examFormNorm,
                 'institute_form_no'        => $instFormNorm,
-                'sr_no'                    => $srNo ?: null,
+                'sr_no'                    => $srNorm,
                 'reference_no'             => $refNorm,
                 'admission_type'           => $admTypeNorm,
                 'admission_source'         => $admSourceNorm,
                 'admission_source_id'      => $admSourceId,
                 'admission_date'           => $parsedAdmDate,
                 'gap_year'                 => strtolower($gapYear) === 'yes',
-                'father_name'              => $fatherName ?: null,
+                'father_name'              => self::nullIfEmpty($fatherName),
                 'father_mobile'            => $fatherMobileNorm,
-                'father_occupation'        => $fatherOcc ?: null,
-                'mother_name'              => $motherName ?: null,
+                'father_occupation'        => self::nullIfEmpty($fatherOcc),
+                'mother_name'              => self::nullIfEmpty($motherName),
                 'mother_mobile'            => $motherMobileNorm,
-                'mother_occupation'        => $motherOcc ?: null,
-                'guardian_name'            => $guardianName ?: null,
+                'mother_occupation'        => self::nullIfEmpty($motherOcc),
+                'guardian_name'            => self::nullIfEmpty($guardianName),
                 'guardian_mobile'          => $guardianMobileNorm,
                 'guardian_relation'        => $guardianRelNorm,
                 'email'                    => $emailNorm,
@@ -1010,27 +1088,27 @@ class StudentBulkImportController extends Controller
                 'aadhar_no'                => $aadharNorm,
                 'apaar_no'                 => $apaarNorm,
                 'student_type'             => $studentTypeNorm,
-                'perm_address'             => $permAddr ?: null,
-                'perm_village'             => $permVillage ?: null,
-                'perm_post'                => $permPost ?: null,
-                'perm_thana'               => $permThana ?: null,
-                'perm_district'            => $permDist ?: null,
-                'perm_state'               => $permState ?: null,
+                'perm_address'             => self::nullIfEmpty($permAddr),
+                'perm_village'             => self::nullIfEmpty($permVillage),
+                'perm_post'                => self::nullIfEmpty($permPost),
+                'perm_thana'               => self::nullIfEmpty($permThana),
+                'perm_district'            => self::nullIfEmpty($permDist),
+                'perm_state'               => self::nullIfEmpty($permState),
                 'perm_pincode'             => $permPinNorm,
                 'comm_same_as_perm'        => strtolower($commSame) === 'yes',
-                'comm_address'             => $commAddr ?: null,
-                'comm_city'                => $commCity ?: null,
-                'comm_post'                => $commPost ?: null,
-                'comm_thana'               => $commThana ?: null,
-                'comm_district'            => $commDist ?: null,
-                'comm_state'               => $commState ?: null,
+                'comm_address'             => self::nullIfEmpty($commAddr),
+                'comm_city'                => self::nullIfEmpty($commCity),
+                'comm_post'                => self::nullIfEmpty($commPost),
+                'comm_thana'               => self::nullIfEmpty($commThana),
+                'comm_district'            => self::nullIfEmpty($commDist),
+                'comm_state'               => self::nullIfEmpty($commState),
                 'comm_pincode'             => $commPinNorm,
                 'has_scholarship'          => strtolower($hasScholar) === 'yes',
-                'scholarship_name'         => $scholarName ?: null,
+                'scholarship_name'         => self::nullIfEmpty($scholarName),
                 'scholarship_type'         => $scholarTypeNorm,
-                'scholarship_authority'    => $scholarAuth ?: null,
+                'scholarship_authority'    => self::nullIfEmpty($scholarAuth),
                 'scholarship_amount'       => $scholarAmtNorm,
-                'scholarship_ref_no'       => $scholarRef ?: null,
+                'scholarship_ref_no'       => self::nullIfEmpty($scholarRef),
                 'scholarship_applied_date' => $parsedScholarDate,
                 'student_status'           => $statusNorm,
                 'soft_errors'              => $softErrors,
@@ -1094,22 +1172,48 @@ class StudentBulkImportController extends Controller
             $rows = array_merge($rows, $softRows);
         }
 
-        // Consume the token now, BEFORE processing any row — not after the loop below.
-        // A double-submit (double-clicked "Confirm Import", a slow request retried by
-        // the browser, etc.) would otherwise find the token still valid on its second
-        // pass and re-import the exact same rows a second time, duplicating students,
-        // wallet charges and everything else this triggers.
-        session()->forget(['bulk_import_token', 'bulk_import_rows', 'bulk_import_soft_rows', 'bulk_import_session_id', 'bulk_import_expires_at']);
+        $sessionKeys = ['bulk_import_token', 'bulk_import_rows', 'bulk_import_soft_rows', 'bulk_import_session_id', 'bulk_import_expires_at'];
+        $pendingRoute = 'admissions.bulk-import.pending.index';
+
+        // A large file can outlive the web server's timeout. Keep processing after the browser
+        // gives up, and make the import resumable: the token stays valid until the LAST row is
+        // done, finished rows are remembered (cache), and a retry simply skips them — nothing is
+        // imported twice and nothing has to be uploaded again.
+        @set_time_limit(900);
+        ignore_user_abort(true);
+
+        // Single-flight guard (replaces "consume the token first"): a double-click or a retry
+        // while the first request is still running must not process the same rows twice.
+        $lock = null;
+        try {
+            $lock = Cache::lock('bulk-import:' . $request->token, 900);
+            if (!$lock->get()) {
+                return redirect()->route($pendingRoute)->with('warning',
+                    'This import is still running in the background. Please wait a minute and refresh this page — the imported students appear below. Do not upload the file again.');
+            }
+        } catch (\Throwable $e) {
+            // Lock backend unavailable — fall back to the old behaviour: consume the token
+            // before processing so a double-submit can never import the rows twice.
+            report($e);
+            $lock = null;
+            session()->forget($sessionKeys);
+        }
 
         // Verify session still belongs to institute
         $academicSession = AcademicSession::where('id', $sessionId)
             ->where('institute_id', $instituteId)
-            ->firstOrFail();
+            ->first();
 
-        if (empty($rows)) {
+        if (!$academicSession || empty($rows)) {
+            $lock?->release();
+            session()->forget($sessionKeys);
             return redirect()->route('admissions.bulk-import.index')
                 ->withErrors(['token' => 'No valid rows to import.']);
         }
+
+        $doneKey  = 'bulk_import_done:' . $request->token;
+        $done     = Cache::get($doneKey, []);   // row_num => true, rows already saved by an earlier attempt
+        $resumed  = 0;
 
         // Re-verify course/stream still exist, are active, and belong to this
         // institute — the preview snapshot can be up to 30 minutes old.
@@ -1126,28 +1230,48 @@ class StudentBulkImportController extends Controller
             ->get()
             ->groupBy(fn($p) => $p->course_id . '|' . $p->year_number);
 
-        // Each row gets its own transaction: a row that fails half-way (e.g. the fee
-        // charge throws after the student row was created) rolls back completely
-        // instead of leaving a fee-less student behind, and the admission_counters
-        // lock taken by generateStudentId() is released per row rather than held for
-        // the whole file (which would block every other admission in the meantime).
-        foreach ($rows as $rowData) {
-            try {
-                DB::transaction(fn() => $this->importRow(
-                    $rowData, $instituteId, $sessionId, $year,
-                    $coursePartsByYear, $validCourseIds, $validStreamIds
-                ));
-                $imported++;
-            } catch (\Throwable $e) {
-                $failed++;
-                $lastError = $e->getMessage();
-                \Log::error('Bulk import row failed', [
-                    'row'   => $rowData['row_num'] ?? '?',
-                    'name'  => $rowData['name'] ?? '?',
-                    'error' => $e->getMessage(),
-                ]);
+        try {
+            // Each row gets its own transaction: a row that fails half-way (e.g. the fee
+            // charge throws after the student row was created) rolls back completely
+            // instead of leaving a fee-less student behind, and the admission_counters
+            // lock taken by generateStudentId() is released per row rather than held for
+            // the whole file (which would block every other admission in the meantime).
+            foreach ($rows as $rowData) {
+                $rowNum = $rowData['row_num'] ?? null;
+                if ($rowNum !== null && isset($done[$rowNum])) {
+                    $resumed++;
+                    continue;
+                }
+
+                try {
+                    DB::transaction(fn() => $this->importRow(
+                        $rowData, $instituteId, $sessionId, $year,
+                        $coursePartsByYear, $validCourseIds, $validStreamIds
+                    ));
+                    $imported++;
+                    if ($rowNum !== null) {
+                        $done[$rowNum] = true;
+                        Cache::put($doneKey, $done, now()->addHours(2));
+                    }
+                } catch (\Throwable $e) {
+                    $failed++;
+                    $lastError = $e->getMessage();
+                    \Log::error('Bulk import row failed', [
+                        'row'   => $rowData['row_num'] ?? '?',
+                        'name'  => $rowData['name'] ?? '?',
+                        'error' => $e->getMessage(),
+                    ]);
+                }
             }
+
+            // Whole file processed — only now is the token spent.
+            session()->forget($sessionKeys);
+            Cache::forget($doneKey);
+        } finally {
+            $lock?->release();
         }
+
+        $imported += $resumed; // rows saved by an earlier, interrupted attempt of this same import
 
         if ($imported === 0) {
             $errMsg = $lastError
@@ -1167,10 +1291,10 @@ class StudentBulkImportController extends Controller
             'bulk_import_completed',
             $msg,
             null,
-            ['session_id' => $sessionId, 'imported' => $imported, 'failed' => $failed, 'soft_issue_rows_included' => $softIncludedCount]
+            ['session_id' => $sessionId, 'imported' => $imported, 'resumed' => $resumed, 'failed' => $failed, 'soft_issue_rows_included' => $softIncludedCount]
         );
 
-        return redirect()->route('admissions.bulk-import.pending.index')->with('success', $msg);
+        return redirect()->route($pendingRoute)->with('success', $msg);
     }
 
     // ── Create one student (+ fee charge, dues, subjects, identity) from a

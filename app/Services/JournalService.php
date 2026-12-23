@@ -420,10 +420,20 @@ class JournalService
      * reason when the accounts it needs are missing (so its journal entry would silently
      * fail), or null when everything is configured. Has no side effects.
      */
+    public static function bulkImportOpeningEntryKey(int $studentId, int $semesterNumber): string
+    {
+        return sprintf(self::ENTRY_KEY_BULK_IMPORT_OPENING, $studentId, $semesterNumber);
+    }
+
     public static function bulkImportOpeningBalanceIssue(int $instituteId): ?string
     {
         $settings = FinanceSetting::where('institute_id', $instituteId)->first();
-        if (!$settings?->fees_receivable_account_id || !Account::where('id', $settings->fees_receivable_account_id)->exists()) {
+        if (!$settings) {
+            // Not set up yet: the real posting path bootstraps the default accounts and
+            // settings itself (see settings()), so this is not a problem to warn about.
+            return null;
+        }
+        if (!$settings->fees_receivable_account_id || !Account::where('id', $settings->fees_receivable_account_id)->exists()) {
             return 'the "Fees Receivable" account is not mapped in Finance Settings';
         }
         if (!Account::where('institute_id', $instituteId)->where('code', '5000')->exists()) {

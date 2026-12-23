@@ -103,20 +103,20 @@
 </style>
 
 {{-- ══════════════ HERO ══════════════ --}}
-@if($missingBulkJournals->isNotEmpty())
+@if($bulkJournalSummary['count'] > 0)
 <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
     <div>
         <i class="bi bi-exclamation-triangle-fill me-2"></i>
-        <strong>{{ $missingBulkJournals->count() }} bulk-import previous due(s)</strong>
-        (₹{{ number_format($missingBulkJournals->sum('amount'), 2) }}) are on student wallets but missing from the accounting books.
-        @if($bulkJournalIssue)
-            <div class="small mt-1">Fix first: {{ ucfirst($bulkJournalIssue) }}.</div>
+        <strong>{{ $bulkJournalSummary['count'] }} bulk-import previous due(s)</strong>
+        (₹{{ number_format($bulkJournalSummary['amount'], 2) }}) are on student wallets but missing from the accounting books.
+        @if($bulkJournalSummary['issue'])
+            <div class="small mt-1">Fix first: {{ ucfirst($bulkJournalSummary['issue']) }}.</div>
         @endif
     </div>
     <form method="POST" action="{{ route('admissions.bulk-import.pending.repair-journal') }}"
-          onsubmit="return confirm('Post {{ $missingBulkJournals->count() }} missing accounting entr{{ $missingBulkJournals->count() === 1 ? 'y' : 'ies' }} now?');">
+          onsubmit="return confirm('Post {{ $bulkJournalSummary['count'] }} missing accounting entr{{ $bulkJournalSummary['count'] === 1 ? 'y' : 'ies' }} now?');">
         @csrf
-        <button type="submit" class="btn btn-warning btn-sm fw-semibold" @disabled($bulkJournalIssue)>
+        <button type="submit" class="btn btn-warning btn-sm fw-semibold" @disabled($bulkJournalSummary['issue'])>
             <i class="bi bi-journal-check me-1"></i> Post missing entries
         </button>
     </form>

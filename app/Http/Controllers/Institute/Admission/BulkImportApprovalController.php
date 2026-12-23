@@ -493,6 +493,7 @@ class BulkImportApprovalController extends Controller
         }
 
         $student->refresh();
+        BulkImportJournalRepairService::forgetSummary($instituteId); // dashboard banner may change
 
         AuditLogService::log(
             $instituteId,

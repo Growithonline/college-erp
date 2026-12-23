@@ -6,6 +6,7 @@ use App\Models\JournalEntry;
 use App\Models\Student;
 use App\Models\StudentTransaction;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 // Finds — and posts — the accounting entries that Bulk Import Pending Review could not
 // record at approval time (e.g. a missing "Fees Receivable" mapping or account 5000).
@@ -19,7 +20,33 @@ use Illuminate\Support\Collection;
 // session) and dated with the debit's own date.
 class BulkImportJournalRepairService
 {
-    private const KEY_FORMAT = 'fee-assigned:bulk-import-opening:student:%d:semester:%d';
+    private const SUMMARY_TTL_SECONDS = 600;
+
+    // Dashboard banner data. The full scan loads every bulk-imported student's wallet debits, so
+    // it is cached (any cache driver — no Redis needed) and cleared whenever an approval or a
+    // repair changes the answer.
+    /** @return array{count: int, amount: float, issue: ?string} */
+    public static function summary(int $instituteId): array
+    {
+        return Cache::remember(self::summaryKey($instituteId), self::SUMMARY_TTL_SECONDS, function () use ($instituteId) {
+            $missing = self::missing($instituteId);
+            return [
+                'count'  => $missing->count(),
+                'amount' => round((float) $missing->sum('amount'), 2),
+                'issue'  => $missing->isNotEmpty() ? JournalService::bulkImportOpeningBalanceIssue($instituteId) : null,
+            ];
+        });
+    }
+
+    public static function forgetSummary(int $instituteId): void
+    {
+        Cache::forget(self::summaryKey($instituteId));
+    }
+
+    private static function summaryKey(int $instituteId): string
+    {
+        return 'bulk_import_missing_journal:' . $instituteId;
+    }
 
     /** @return Collection<int, array{student: Student, semester: int, amount: float, session_id: int, date: string}> */
     public static function missing(int $instituteId): Collection
@@ -62,14 +89,14 @@ class BulkImportJournalRepairService
             return collect();
         }
 
-        $keys = collect($dues)->map(fn($d) => sprintf(self::KEY_FORMAT, $d['student']->id, $d['semester']))->all();
+        $keys = collect($dues)->map(fn($d) => JournalService::bulkImportOpeningEntryKey($d['student']->id, $d['semester']))->all();
         $existing = JournalEntry::where('institute_id', $instituteId)
             ->whereIn('entry_key', $keys)
             ->pluck('entry_key')
             ->flip();
 
         return collect($dues)
-            ->filter(fn($d) => $d['amount'] > 0 && !isset($existing[sprintf(self::KEY_FORMAT, $d['student']->id, $d['semester'])]))
+            ->filter(fn($d) => $d['amount'] > 0 && !isset($existing[JournalService::bulkImportOpeningEntryKey($d['student']->id, $d['semester'])]))
             ->values();
     }
 
@@ -95,6 +122,8 @@ class BulkImportJournalRepairService
                 $failures[] = "{$d['student']->name} ({$d['student']->student_uid}) — Semester {$d['semester']}";
             }
         }
+
+        self::forgetSummary($instituteId);
 
         return ['posted' => $posted, 'failed' => count($failures), 'issue' => null, 'failures' => $failures];
     }

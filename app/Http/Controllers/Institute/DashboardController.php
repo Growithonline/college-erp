@@ -265,13 +265,10 @@ class DashboardController extends Controller
 
         // Bulk-import previous dues whose accounting entry is still missing (see
         // BulkImportJournalRepairService) — drives the "Post missing entries" banner.
-        $missingBulkJournals = \App\Services\BulkImportJournalRepairService::missing($instituteId);
-        $bulkJournalIssue    = $missingBulkJournals->isNotEmpty()
-            ? \App\Services\JournalService::bulkImportOpeningBalanceIssue($instituteId)
-            : null;
+        $bulkJournalSummary = \App\Services\BulkImportJournalRepairService::summary($instituteId);
 
         return view('institute.dashboard', compact(
-            'missingBulkJournals', 'bulkJournalIssue',
+            'bulkJournalSummary',
             'activeSession', 'sessions',
             'totalStudents', 'totalAdmissions', 'pendingAdmissions',
             'feeToday', 'feeThisMonth', 'feeTotalSession',
