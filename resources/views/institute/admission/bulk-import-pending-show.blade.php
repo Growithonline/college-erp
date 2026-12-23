@@ -19,6 +19,15 @@
     </div>
 </div>
 
+@if(!empty($accountingIssue) && count($periods))
+    <div class="alert alert-warning">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>
+        <strong>Accounting warning:</strong> {{ ucfirst($accountingIssue) }}.
+        You can still approve — the dues will be added to the student's wallet — but they will
+        <strong>not</strong> be recorded in the accounting books (Trial Balance / Balance Sheet) until this is fixed.
+    </div>
+@endif
+
 @if($errors->any())
     <div class="alert alert-danger alert-dismissible fade show">
         <i class="bi bi-exclamation-triangle-fill me-2"></i>

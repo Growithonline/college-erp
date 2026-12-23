@@ -103,6 +103,26 @@
 </style>
 
 {{-- ══════════════ HERO ══════════════ --}}
+@if($missingBulkJournals->isNotEmpty())
+<div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>
+        <strong>{{ $missingBulkJournals->count() }} bulk-import previous due(s)</strong>
+        (₹{{ number_format($missingBulkJournals->sum('amount'), 2) }}) are on student wallets but missing from the accounting books.
+        @if($bulkJournalIssue)
+            <div class="small mt-1">Fix first: {{ ucfirst($bulkJournalIssue) }}.</div>
+        @endif
+    </div>
+    <form method="POST" action="{{ route('admissions.bulk-import.pending.repair-journal') }}"
+          onsubmit="return confirm('Post {{ $missingBulkJournals->count() }} missing accounting entr{{ $missingBulkJournals->count() === 1 ? 'y' : 'ies' }} now?');">
+        @csrf
+        <button type="submit" class="btn btn-warning btn-sm fw-semibold" @disabled($bulkJournalIssue)>
+            <i class="bi bi-journal-check me-1"></i> Post missing entries
+        </button>
+    </form>
+</div>
+@endif
+
 <div class="dash-hero">
     <div class="d-flex align-items-start justify-content-between">
         <div style="min-width:0;flex:1;">

@@ -7,6 +7,7 @@ use App\Models\AcademicSession;
 use App\Models\CoursePart;
 use App\Models\Student;
 use App\Services\AuditLogService;
+use App\Services\BulkImportJournalRepairService;
 use App\Services\FeeCalculatorService;
 use App\Services\JournalService;
 use App\Services\WalletService;
@@ -107,6 +108,38 @@ class BulkImportApprovalController extends Controller
         $students = $query->orderByDesc('id')->paginate(25)->withQueryString();
 
         return view('institute.admission.bulk-import-pending-index', compact('students'));
+    }
+
+    // ── Post the accounting entries that approval could not record earlier (dashboard
+    // banner button). Idempotent — see BulkImportJournalRepairService. ──
+    public function repairJournal()
+    {
+        $this->ensureAccess();
+        $instituteId = $this->instituteId();
+
+        $result = BulkImportJournalRepairService::repair($instituteId);
+
+        if ($result['issue']) {
+            return redirect()->route('institute.dashboard')
+                ->with('warning', "Accounting entries not posted — {$result['issue']}. Fix this first, then try again.");
+        }
+
+        AuditLogService::log(
+            $instituteId,
+            'admission',
+            'bulk_import_journal_repaired',
+            "Posted {$result['posted']} missing bulk-import accounting entr" . ($result['posted'] === 1 ? 'y' : 'ies') . '.',
+            null,
+            $result
+        );
+
+        $redirect = redirect()->route('institute.dashboard');
+        if ($result['failed'] > 0) {
+            return $redirect->with('warning', "Posted {$result['posted']}, but {$result['failed']} could not be posted: "
+                . implode('; ', array_slice($result['failures'], 0, 5)) . '. Check the application log.');
+        }
+
+        return $redirect->with('success', "{$result['posted']} accounting entr" . ($result['posted'] === 1 ? 'y' : 'ies') . ' posted.');
     }
 
     // ── All of the institute's academic sessions, oldest first — used both to build
@@ -221,7 +254,10 @@ class BulkImportApprovalController extends Controller
         $periods = $this->pastPeriods($student);
         $sessions = $this->sessionsForInstitute((int) $student->institute_id);
 
-        return view('institute.admission.bulk-import-pending-show', compact('student', 'periods', 'sessions'));
+        // Warn up front (approval is NOT blocked) when the accounting books can't record the dues.
+        $accountingIssue = JournalService::bulkImportOpeningBalanceIssue((int) $student->institute_id);
+
+        return view('institute.admission.bulk-import-pending-show', compact('student', 'periods', 'sessions', 'accountingIssue'));
     }
 
     // ── Approve: record each past semester's still-outstanding due (carried
@@ -374,8 +410,9 @@ class BulkImportApprovalController extends Controller
 
         $totalDueRecorded = 0.0;
         $wasApproved = false;
+        $journalFailures = []; // period labels whose accounting entry could not be posted
 
-        DB::transaction(function () use ($student, $periodResults, $actorName, &$totalDueRecorded, &$wasApproved) {
+        DB::transaction(function () use ($student, $periodResults, $actorName, &$totalDueRecorded, &$wasApproved, &$journalFailures) {
             // Lock + re-check status under the lock — guards against a race with a
             // concurrent Reject (or a second Approve double-click) on the exact same
             // row: only one of them should ever actually charge anything.
@@ -397,7 +434,12 @@ class BulkImportApprovalController extends Controller
                 // Migrated Fees" equity account — this is what keeps the current
                 // period's Profit & Loss unaffected by historical data while still
                 // showing up correctly in Trial Balance / Balance Sheet.
-                JournalService::safePostBulkImportOpeningBalance($student, $n, $result['label'], $due, $sessionId, $dueDate);
+                // Never blocks approval: a failure (e.g. missing account) is only collected
+                // and reported as a warning after the approval below.
+                $entry = JournalService::safePostBulkImportOpeningBalance($student, $n, $result['label'], $due, $sessionId, $dueDate);
+                if (!$entry) {
+                    $journalFailures[] = $result['label'] . ' (₹' . number_format($due, 2) . ')';
+                }
 
                 // Charged into the student's CURRENT session (not the semester's own
                 // historical one) so it is actually collectible today — the Fee
@@ -433,6 +475,7 @@ class BulkImportApprovalController extends Controller
                 'student_id'         => $student->id,
                 'total_due_recorded' => $totalDueRecorded,
                 'final_status'       => $student->status,
+                'journal_failures'   => $journalFailures,
             ]
         );
 
@@ -442,6 +485,17 @@ class BulkImportApprovalController extends Controller
             $msg .= " ₹" . number_format($totalDueRecorded, 2) . " recorded as an outstanding due on the wallet.";
         }
 
-        return redirect()->route('admissions.bulk-import.pending.index')->with('success', $msg);
+        $redirect = redirect()->route('admissions.bulk-import.pending.index')->with('success', $msg);
+
+        if ($journalFailures) {
+            $reason = JournalService::bulkImportOpeningBalanceIssue($instituteId)
+                ?? 'the accounting entry failed — check the application log for details';
+            $redirect->with('warning', "Accounting entry NOT posted for {$student->name} ({$student->student_uid}): "
+                . implode(', ', $journalFailures) . ". Reason: {$reason}. "
+                . 'The due IS recorded on the student wallet and the student is approved, but it is missing from the accounting books (Trial Balance / Balance Sheet). '
+                . 'Fix the account setup and ask the developer to post the missing entries.');
+        }
+
+        return $redirect;
     }
 }

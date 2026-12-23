@@ -1279,6 +1279,17 @@ class StudentBulkImportController extends Controller
             'admitted_by_type'         => Auth::guard('staff')->check() ? 'staff' : 'admin',
         ]);
 
+        // Subjects are synced BEFORE the fee is charged: WalletService::onAdmission() reads
+        // the student's enrolled subjects to add subject-linked fees (same order as the
+        // normal admission flow). Subjects are optional here — when the sheet leaves them
+        // blank they can be added later and the fee follows, as in quick admission.
+        $subjectIds = [];
+        if (!empty($rowData['subject_role_rows'])) {
+            $subjectIds = StudentAcademicChangeService::syncSubjects(
+                $student, $sessionId, $yearNumber, $rowData['subject_role_rows']
+            );
+        }
+
         // Only auto-charge the current-semester fee for students who are actually
         // still studying — a Passed Out/Detained/Transferred/Cancelled row is a
         // historical record, not a fresh enrollment. This still happens immediately
@@ -1288,13 +1299,6 @@ class StudentBulkImportController extends Controller
         // semesters' fee history is deferred to the approval review.
         if (($rowData['student_status'] ?? 'active') === 'active') {
             WalletService::onAdmission($student);
-        }
-
-        $subjectIds = [];
-        if (!empty($rowData['subject_role_rows'])) {
-            $subjectIds = StudentAcademicChangeService::syncSubjects(
-                $student, $sessionId, $yearNumber, $rowData['subject_role_rows']
-            );
         }
 
         $student->load('educationDetails');

@@ -415,6 +415,23 @@ class JournalService
      *   defaults to today when not given. Dates the journal entry itself; created_at
      *   (the actual posting time) is unaffected.
      */
+    /**
+     * Read-only pre-check for safePostBulkImportOpeningBalance(): returns a human-readable
+     * reason when the accounts it needs are missing (so its journal entry would silently
+     * fail), or null when everything is configured. Has no side effects.
+     */
+    public static function bulkImportOpeningBalanceIssue(int $instituteId): ?string
+    {
+        $settings = FinanceSetting::where('institute_id', $instituteId)->first();
+        if (!$settings?->fees_receivable_account_id || !Account::where('id', $settings->fees_receivable_account_id)->exists()) {
+            return 'the "Fees Receivable" account is not mapped in Finance Settings';
+        }
+        if (!Account::where('institute_id', $instituteId)->where('code', '5000')->exists()) {
+            return 'account 5000 "Opening Balance — Migrated Fees" does not exist in the Chart of Accounts';
+        }
+        return null;
+    }
+
     public static function safePostBulkImportOpeningBalance(
         Student $student,
         int $semesterNumber,
