@@ -98,6 +98,27 @@ class LegacyReceiptImportController extends Controller
         return $this->previewDir() . DIRECTORY_SEPARATOR . $token . '.json';
     }
 
+    private function batchProblemsPath(int $instituteId, string $batch): string
+    {
+        return storage_path('app/legacy-receipt-batches') . DIRECTORY_SEPARATOR . $instituteId . '-' . $batch . '.json';
+    }
+
+    // CSV of rows that were not imported (the client can fix them and upload again).
+    private function streamProblemsCsv(array $problems)
+    {
+        return response()->streamDownload(function () use ($problems) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['Excel Row', 'Status', 'Reason', 'Receipt No', 'Student Name', 'Father Name', 'UIN', 'Roll No', 'Paid Amount']);
+            foreach ($problems as $p) {
+                // Guard against formula injection when this CSV is opened in Excel.
+                $cell = fn($v) => preg_match('/^[=+\-@]/', (string) $v) ? "'" . $v : $v;
+                fputcsv($out, [$p['row'], $p['status'], $p['reason'], $cell($p['receipt_no']), $cell($p['name']), $cell($p['father']), $cell($p['uin']), $cell($p['roll']), $p['paid']]);
+            }
+            fclose($out);
+        }, 'receipts_not_imported.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
     private function norm(?string $v): string
     {
         return preg_replace('/[^a-z0-9]/', '', strtolower((string) $v));
@@ -507,17 +528,7 @@ class LegacyReceiptImportController extends Controller
         $data = $this->loadPreview($token, $this->instituteId());
         abort_if(!$data, 404, 'Preview expired. Please upload the file again.');
 
-        return response()->streamDownload(function () use ($data) {
-            $out = fopen('php://output', 'w');
-            fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['Excel Row', 'Status', 'Reason', 'Receipt No', 'Student Name', 'Father Name', 'UIN', 'Roll No', 'Paid Amount']);
-            foreach ($data['problems'] as $p) {
-                // Guard against formula injection when this CSV is opened in Excel.
-                $cell = fn($v) => preg_match('/^[=+\-@]/', (string) $v) ? "'" . $v : $v;
-                fputcsv($out, [$p['row'], $p['status'], $p['reason'], $cell($p['receipt_no']), $cell($p['name']), $cell($p['father']), $cell($p['uin']), $cell($p['roll']), $p['paid']]);
-            }
-            fclose($out);
-        }, 'receipts_not_imported.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        return $this->streamProblemsCsv($data['problems']);
     }
 
     // ── Import the matched rows. Idempotent (unique key + insertOrIgnore), so a retry or a
@@ -569,6 +580,12 @@ class LegacyReceiptImportController extends Controller
             $inserted += (int) DB::table('student_legacy_receipts')->insertOrIgnore($rows);
         }
 
+        // Keep the rows that were NOT imported with the batch, so they can be reviewed later.
+        if (!empty($data['problems'])) {
+            File::ensureDirectoryExists(dirname($this->batchProblemsPath($instituteId, $batch)));
+            file_put_contents($this->batchProblemsPath($instituteId, $batch), json_encode($data['problems'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
+
         @unlink($this->previewPath($request->token));
 
         AuditLogService::log($instituteId, 'admission', 'legacy_receipts_imported',
@@ -579,6 +596,47 @@ class LegacyReceiptImportController extends Controller
             ->with('success', "{$inserted} old receipt(s) saved against their students (batch {$batch}). They now appear under each student's Fee History → Previous System Receipts.");
     }
 
+    // ── Details of one earlier upload: its receipts + the rows that were not imported ──
+    public function showBatch(Request $request, string $batch)
+    {
+        $this->ensureAccess();
+        abort_if(!preg_match('/^LR[0-9A-Z]{10,20}$/', $batch), 404);
+        $instituteId = $this->instituteId();
+
+        $base = StudentLegacyReceipt::where('institute_id', $instituteId)->where('import_batch', $batch);
+        abort_if(!(clone $base)->exists(), 404, 'This upload no longer exists (it may have been removed).');
+
+        $summary = (clone $base)->selectRaw('MAX(source_file) as source_file, MAX(imported_by) as imported_by, MIN(created_at) as imported_at, COUNT(*) as receipts, COUNT(DISTINCT student_id) as students, SUM(paid_amount) as total_paid')->first();
+
+        $query = (clone $base)->with('student:id,name,student_uid,father_name');
+        if ($request->filled('q')) {
+            $q = trim((string) $request->q);
+            $query->where(function ($w) use ($q) {
+                $w->where('receipt_no', 'like', "%{$q}%")
+                  ->orWhereHas('student', fn($s) => $s->where('name', 'like', "%{$q}%")->orWhere('student_uid', 'like', "%{$q}%"));
+            });
+        }
+        $receipts = $query->orderBy('receipt_date')->orderBy('id')->paginate(50)->withQueryString();
+
+        $notImported = 0;
+        $path = $this->batchProblemsPath($instituteId, $batch);
+        if (is_file($path)) {
+            $notImported = count(json_decode((string) file_get_contents($path), true) ?: []);
+        }
+
+        return view('institute.admission.legacy-receipts.batch', compact('batch', 'summary', 'receipts', 'notImported'));
+    }
+
+    public function batchProblems(string $batch)
+    {
+        $this->ensureAccess();
+        abort_if(!preg_match('/^LR[0-9A-Z]{10,20}$/', $batch), 404);
+        $path = $this->batchProblemsPath($this->instituteId(), $batch);
+        abort_if(!is_file($path), 404, 'No "not imported" list was kept for this upload.');
+
+        return $this->streamProblemsCsv(json_decode((string) file_get_contents($path), true) ?: []);
+    }
+
     // ── Undo a whole upload. Safe: only touches this read-only record. ───────
     public function destroyBatch(Request $request, string $batch)
     {
@@ -587,6 +645,7 @@ class LegacyReceiptImportController extends Controller
         $instituteId = $this->instituteId();
 
         $deleted = StudentLegacyReceipt::where('institute_id', $instituteId)->where('import_batch', $batch)->delete();
+        @unlink($this->batchProblemsPath($instituteId, $batch));
 
         AuditLogService::log($instituteId, 'admission', 'legacy_receipts_batch_deleted',
             "Removed {$deleted} old-system receipt(s) of batch {$batch}.", null, ['batch' => $batch, 'deleted' => $deleted]);

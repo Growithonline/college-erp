@@ -869,6 +869,8 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
         Route::post('/preview',          [LegacyReceiptImportController::class, 'preview'])->name('preview');
         Route::get('/problems/{token}',  [LegacyReceiptImportController::class, 'problems'])->name('problems');
         Route::post('/import',           [LegacyReceiptImportController::class, 'import'])->name('import');
+        Route::get('/batch/{batch}',     [LegacyReceiptImportController::class, 'showBatch'])->name('batch.show');
+        Route::get('/batch/{batch}/not-imported', [LegacyReceiptImportController::class, 'batchProblems'])->name('batch.problems');
         Route::delete('/batch/{batch}',  [LegacyReceiptImportController::class, 'destroyBatch'])->name('batch.destroy');
     });
 

@@ -72,15 +72,16 @@
             <tbody>
             @forelse($batches as $b)
                 <tr>
-                    <td><code>{{ $b->import_batch }}</code></td>
+                    <td><a href="{{ route('admissions.legacy-receipts.batch.show', $b->import_batch) }}"><code>{{ $b->import_batch }}</code></a></td>
                     <td class="small">{{ $b->source_file ?: '—' }}</td>
                     <td class="small">{{ \Illuminate\Support\Carbon::parse($b->imported_at)->format('d M Y, h:i A') }}</td>
                     <td class="small">{{ $b->imported_by ?: '—' }}</td>
                     <td class="text-end">{{ number_format($b->receipts) }}</td>
                     <td class="text-end">{{ number_format($b->students) }}</td>
                     <td class="text-end">₹{{ number_format((float) $b->total_paid, 2) }}</td>
-                    <td class="text-end">
-                        <form method="POST" action="{{ route('admissions.legacy-receipts.batch.destroy', $b->import_batch) }}"
+                    <td class="text-end text-nowrap">
+                        <a href="{{ route('admissions.legacy-receipts.batch.show', $b->import_batch) }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-eye"></i> View</a>
+                        <form method="POST" class="d-inline" action="{{ route('admissions.legacy-receipts.batch.destroy', $b->import_batch) }}"
                               onsubmit="return confirm('Remove all {{ $b->receipts }} receipts of this upload? Only this record is removed — no fee, wallet or report is affected.');">
                             @csrf @method('DELETE')
                             <button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i> Remove</button>
