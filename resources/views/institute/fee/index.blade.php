@@ -303,7 +303,7 @@
                     <tr class="{{ $inv->is_cancelled ? 'table-danger opacity-75' : '' }}">
                         <td class="ps-3 col_invoice">
                             <span class="badge bg-light text-dark border fw-semibold">{{ $inv->invoice_no }}</span>
-                            <div class="text-muted" style="font-size:10px;">{{ $inv->created_at?->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }}</div>
+                            <div class="text-muted" style="font-size:10px;">{{ $inv->entry_stamp }}</div>
                             @if($inv->is_cancelled)<span class="badge bg-danger" style="font-size:9px;">Cancelled</span>@endif
                         </td>
                         <td class="col_student">

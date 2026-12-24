@@ -579,7 +579,7 @@
                         </td>
                         <td class="text-muted rc-date" style="white-space:nowrap;">
                             {{ $inv->payment_date?->format('d M Y') }}
-                            <span class="text-muted" style="font-size:10px;display:block;">{{ $inv->created_at?->setTimezone('Asia/Kolkata')->format('h:i A') }}</span>
+                            <span class="text-muted" style="font-size:10px;display:block;">{{ $inv->entry_time }}</span>
                         </td>
                         <td class="text-center rc-sem" style="white-space:nowrap;">
                             @if($inv->semester)

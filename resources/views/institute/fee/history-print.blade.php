@@ -219,7 +219,7 @@ table.hist tfoot td {
             <tr class="{{ $inv->is_cancelled ? 'cancelled' : '' }}">
                 <td>
                     {{ $inv->invoice_no }}
-                    <div style="font-size:9px;font-weight:600;">{{ $inv->created_at?->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }}</div>
+                    <div style="font-size:9px;font-weight:600;">{{ $inv->entry_stamp }}</div>
                     @if($inv->is_cancelled)<span class="cancel-tag">CANCELLED</span>@endif
                 </td>
                 <td>{{ $inv->payment_date->format('d M Y') }}</td>

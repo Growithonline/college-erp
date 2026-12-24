@@ -342,7 +342,7 @@
                         <td class="hcol_invoice">
                             <span class="invoice-no-tag">{{ $inv->invoice_no }}</span>
                             <div style="font-size:10px;color:#9ca3af;margin-top:3px;">
-                                {{ $inv->created_at?->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }}
+                                {{ $inv->entry_stamp }}
                             </div>
                             @if($inv->is_cancelled)
                                 <span style="font-size:10px;font-weight:700;color:#dc2626;background:#fee2e2;border:1px solid #fca5a5;padding:1px 7px;border-radius:4px;display:inline-block;margin-top:2px;">CANCELLED</span>

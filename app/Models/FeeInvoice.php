@@ -110,4 +110,24 @@ class FeeInvoice extends Model
     {
         return $this->hasMany(FeeInvoiceItem::class);
     }
+
+    // Date/time shown under the invoice number in lists. An invoice brought in from the previous
+    // system was CREATED today, so its created_at is meaningless to the reader — show the old
+    // receipt's own date instead (the real time of that payment is not known).
+    public function getEntryStampAttribute(): string
+    {
+        if ($this->import_receipt_no !== null || $this->import_batch !== null) {
+            return ($this->payment_date?->format('d M Y') ?? '') . ' · old receipt';
+        }
+        return (string) $this->created_at?->setTimezone('Asia/Kolkata')->format('d M Y, h:i A');
+    }
+
+    // Time-only variant (report column that already prints the date above it).
+    public function getEntryTimeAttribute(): string
+    {
+        if ($this->import_receipt_no !== null || $this->import_batch !== null) {
+            return 'old receipt';
+        }
+        return (string) $this->created_at?->setTimezone('Asia/Kolkata')->format('h:i A');
+    }
 }
