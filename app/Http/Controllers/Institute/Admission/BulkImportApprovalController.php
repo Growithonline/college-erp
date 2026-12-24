@@ -261,7 +261,7 @@ class BulkImportApprovalController extends Controller
 
         // Receipts already imported from the old system for this student (record only) — shown
         // next to the periods so the reviewer can see what was actually paid before deciding the due.
-        $legacyBySession = \App\Models\StudentLegacyReceipt::where('student_id', $student->id)
+        $legacyBySession = \App\Models\StudentLegacyReceipt::->where('student_id', $student->id)
             ->where('institute_id', $student->institute_id)
             ->selectRaw("COALESCE(session_name, 'Session not given') as session_name, COUNT(*) as receipts, SUM(paid_amount) as paid")
             ->groupBy('session_name')
@@ -374,6 +374,97 @@ class BulkImportApprovalController extends Controller
         return $this->finalizeApproval($student, $periodResults);
     }
 
+    // ── Approve everyone who has NOTHING to review (no past semester/year, e.g. fresh Semester 1
+    // imports) in one go. Students with past periods need their due entered by hand, so they stay
+    // pending. Called repeatedly by the page (a cursor, a few students per request) so a few
+    // hundred students never hit a timeout; every student is approved through the same locked,
+    // re-checked path as the single Approve button, so a repeat or a race can never double-charge. ──
+    public function approveAll(Request $request)
+    {
+        $this->ensureAccess();
+        $instituteId = $this->instituteId();
+        $afterId = max(0, (int) $request->input('after_id', 0));
+        @set_time_limit(120);
+        ignore_user_abort(true);
+
+        $batch = $this->pendingStudentsQuery($instituteId)
+            ->where('id', '>', $afterId)->orderBy('id')->limit(20)->get();
+
+        $approved = $needsReview = $failed = 0;
+        $warnings = [];
+        foreach ($batch as $student) {
+            try {
+                if (!empty($this->pastPeriods($student))) {
+                    $needsReview++;
+                    continue;
+                }
+                $done = $this->commitApproval($student, []);
+                if ($done) {
+                    $approved++;
+                    if ($done['journal_failures']) $warnings[] = $student->student_uid;
+                }
+            } catch (\Throwable $e) {
+                report($e);
+                $failed++;
+            }
+        }
+
+        return response()->json([
+            'approved'     => $approved,
+            'needs_review' => $needsReview,
+            'failed'       => $failed,
+            'warnings'     => $warnings,
+            'last_id'      => $batch->isEmpty() ? $afterId : (int) $batch->last()->id,
+            'done'         => $batch->count() < 20,
+        ]);
+    }
+
+    // ── Reject EVERY pending bulk-imported student (e.g. a wrong file was uploaded). Same effect as
+    // the single Reject: status -> cancelled with the reason, nothing deleted. Chunked by a cursor like
+    // approveAll(); each student is locked and re-checked, so an already-reviewed one is never touched. ──
+    public function rejectAll(Request $request)
+    {
+        $this->ensureAccess();
+        $instituteId = $this->instituteId();
+        $data = $request->validate([
+            'reason'   => ['required', 'string', 'min:3', 'max:500'],
+            'after_id' => ['nullable', 'integer', 'min:0'],
+        ]);
+        @set_time_limit(120);
+        ignore_user_abort(true);
+
+        $batch = $this->pendingStudentsQuery($instituteId)
+            ->where('id', '>', (int) ($data['after_id'] ?? 0))->orderBy('id')->limit(40)->get();
+
+        $rejected = $failed = 0;
+        foreach ($batch as $student) {
+            try {
+                $done = DB::transaction(function () use ($student, $data) {
+                    $locked = Student::where('id', $student->id)->lockForUpdate()->first();
+                    if (!$locked || $locked->status !== 'pending') return false;
+                    $locked->update(['status' => 'cancelled', 'status_reason' => $data['reason']]);
+                    return true;
+                });
+                if ($done) {
+                    $rejected++;
+                    AuditLogService::log($instituteId, 'admission', 'bulk_import_rejected',
+                        "Bulk-imported student {$student->name} ({$student->student_uid}) rejected (reject all): {$data['reason']}",
+                        $student, ['student_id' => $student->id, 'reason' => $data['reason'], 'bulk' => true]);
+                }
+            } catch (\Throwable $e) {
+                report($e);
+                $failed++;
+            }
+        }
+
+        return response()->json([
+            'rejected' => $rejected,
+            'failed'   => $failed,
+            'last_id'  => $batch->isEmpty() ? (int) ($data['after_id'] ?? 0) : (int) $batch->last()->id,
+            'done'     => $batch->count() < 40,
+        ]);
+    }
+
     // ── Reject: a bulk-imported row that turned out to be wrong (duplicate,
     // bad data, etc.) is cancelled instead of approved — same convention already
     // used for a rejected online admission (see AdmissionController::updateApprovalStatus()):
@@ -433,7 +524,10 @@ class BulkImportApprovalController extends Controller
     // the student joined this system was never collected through this ERP and is
     // intentionally never reconstructed as an in-app receipt (see
     // WalletService::chargeBulkImportPreviousDue()). ──────────────────────────────
-    private function finalizeApproval(Student $student, array $periodResults)
+    // Writes the approval itself (locked + re-checked, so it can never run twice for one student):
+    // records each past-semester due, activates the student, audit-logs. Returns null when the student
+    // was no longer pending, else ['total_due' => float, 'journal_failures' => string[]].
+    private function commitApproval(Student $student, array $periodResults): ?array
     {
         $instituteId = $this->instituteId();
 
@@ -497,8 +591,7 @@ class BulkImportApprovalController extends Controller
         });
 
         if (!$wasApproved) {
-            return redirect()->route('admissions.bulk-import.pending.index')
-                ->withErrors(['periods' => "{$student->name} was already reviewed (possibly by someone else just now) — nothing was changed."]);
+            return null;
         }
 
         $student->refresh();
@@ -517,6 +610,20 @@ class BulkImportApprovalController extends Controller
                 'journal_failures'   => $journalFailures,
             ]
         );
+
+        return ['total_due' => $totalDueRecorded, 'journal_failures' => $journalFailures];
+    }
+
+    private function finalizeApproval(Student $student, array $periodResults)
+    {
+        $instituteId = $this->instituteId();
+        $done = $this->commitApproval($student, $periodResults);
+
+        if (!$done) {
+            return redirect()->route('admissions.bulk-import.pending.index')
+                ->withErrors(['periods' => "{$student->name} was already reviewed (possibly by someone else just now) — nothing was changed."]);
+        }
+        ['total_due' => $totalDueRecorded, 'journal_failures' => $journalFailures] = $done;
 
         $friendlyStatus = ucfirst(str_replace('_', ' ', $student->status));
         $msg = "{$student->name}'s fee history has been approved. The student is now {$friendlyStatus}.";

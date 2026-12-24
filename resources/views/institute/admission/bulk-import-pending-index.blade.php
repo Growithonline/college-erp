@@ -36,6 +36,77 @@
     </div>
 @endif
 
+<div class="card border-0 shadow-sm mb-4" id="approveAllCard">
+    <div class="card-body py-3 d-flex flex-wrap align-items-center gap-3">
+        <div class="flex-grow-1">
+            <div class="fw-semibold"><i class="bi bi-check2-all text-success me-1"></i> Approve all in one click</div>
+            <small class="text-muted">Approves every pending student with ZERO previous due — i.e. one that has <strong>no previous semester/year to review</strong> (e.g. Semester&nbsp;1). Students with past semesters need their due entered, so they stay here for individual review.</small>
+            <div class="progress mt-2" style="height:8px;display:none;" id="aaProg"><div class="progress-bar bg-success" id="aaBar" style="width:100%"></div></div>
+            <div class="small mt-1" id="aaTxt"></div>
+        </div>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-success" id="aaBtn"><i class="bi bi-check2-all me-1"></i> Approve all</button>
+            <button type="button" class="btn btn-outline-danger" id="raBtn"><i class="bi bi-x-circle me-1"></i> Reject all</button>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const url = @json(route('admissions.bulk-import.pending.approve-all'));
+    const csrf = @json(csrf_token());
+    const btn = document.getElementById('aaBtn'), txt = document.getElementById('aaTxt'), prog = document.getElementById('aaProg');
+    btn.addEventListener('click', async function () {
+        if (!confirm('⚠ WARNING\n\nAll students with no previous semester will be approved with ZERO previous due.\nNo old due will be added to any student wallet, and this cannot be undone from this page.\n\nStudents who have previous semesters are NOT touched.\n\nDo you want to continue?')) return;
+        btn.disabled = true; prog.style.display = '';
+        let after = 0, tries = 0, approved = 0, review = 0, failed = 0; const warn = [];
+        while (true) {
+            try {
+                const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json'}, body: JSON.stringify({after_id: after})});
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const j = await res.json(); tries = 0;
+                approved += j.approved; review += j.needs_review; failed += j.failed; warn.push(...j.warnings); after = j.last_id;
+                txt.textContent = `Approved ${approved}…  (left for review: ${review})`;
+                if (j.done) break;
+            } catch (e) {
+                if (++tries > 3) { txt.textContent = `Stopped (${e.message}) after approving ${approved}. Click again to continue — approved students are never charged twice.`; btn.disabled = false; return; }
+                await new Promise(r => setTimeout(r, 2000));
+            }
+        }
+        let m = `Done — ${approved} student(s) approved, ${review} left for individual review (they have previous semesters).`;
+        if (failed) m += ` ${failed} could not be approved — click Approve all again, or check the log.`;
+        if (warn.length) m += ` Accounting entry missing for ${warn.length} student(s) — see the dashboard banner.`;
+        txt.textContent = m;
+        setTimeout(() => location.reload(), 2500);
+    });
+
+    const rejUrl = @json(route('admissions.bulk-import.pending.reject-all'));
+    const raBtn = document.getElementById('raBtn');
+    raBtn.addEventListener('click', async function () {
+        if (!confirm('⚠ WARNING\n\nThis will REJECT EVERY pending student in this list (including ones with previous semesters) and mark them Cancelled.\nNothing is deleted, but they cannot be approved from here afterwards.\n\nContinue?')) return;
+        const reason = (prompt('Reason for rejecting all (required, e.g. "wrong file uploaded"):') || '').trim();
+        if (reason.length < 3) { alert('A reason of at least 3 characters is required. Nothing was changed.'); return; }
+        btn.disabled = true; raBtn.disabled = true; prog.style.display = '';
+        let after = 0, tries = 0, rejected = 0, failed = 0;
+        while (true) {
+            try {
+                const res = await fetch(rejUrl, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json'}, body: JSON.stringify({after_id: after, reason})});
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const j = await res.json(); tries = 0;
+                rejected += j.rejected; failed += j.failed; after = j.last_id;
+                txt.textContent = `Rejected ${rejected}…`;
+                if (j.done) break;
+            } catch (e) {
+                if (++tries > 3) { txt.textContent = `Stopped (${e.message}) after rejecting ${rejected}. Click Reject all again to continue.`; btn.disabled = false; raBtn.disabled = false; return; }
+                await new Promise(r => setTimeout(r, 2000));
+            }
+        }
+        txt.textContent = `Done — ${rejected} student(s) rejected.` + (failed ? ` ${failed} could not be rejected — click again.` : '');
+        setTimeout(() => location.reload(), 2500);
+    });
+})();
+</script>
+
 <div class="card border-0 shadow-sm mb-4">
     <div class="card-body py-3">
         <form method="GET" action="{{ route('admissions.bulk-import.pending.index') }}" class="row g-2 align-items-end">

@@ -879,6 +879,8 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
     Route::prefix('admissions/bulk-import/pending')->name('admissions.bulk-import.pending.')->middleware('throttle:30,1')->group(function () {
         Route::get('/',              [BulkImportApprovalController::class, 'index'])->name('index');
         Route::post('/repair-journal', [BulkImportApprovalController::class, 'repairJournal'])->name('repair-journal');
+        Route::post('/approve-all', [BulkImportApprovalController::class, 'approveAll'])->middleware('throttle:120,1')->name('approve-all');
+        Route::post('/reject-all',  [BulkImportApprovalController::class, 'rejectAll'])->middleware('throttle:120,1')->name('reject-all');
         Route::get('/{student}',     [BulkImportApprovalController::class, 'show'])->name('show');
         Route::post('/{student}/approve', [BulkImportApprovalController::class, 'approve'])->name('approve');
         Route::post('/{student}/reject',  [BulkImportApprovalController::class, 'reject'])->name('reject');
