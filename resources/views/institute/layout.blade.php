@@ -570,6 +570,10 @@
                            href="{{ route('admissions.legacy-receipts.index') }}">
                         <i class="bi bi-receipt-cutoff text-primary"></i> Import Old Receipts
                     </a></li>
+                    <li><a class="nav-link {{ request()->routeIs('admissions.payment-import.*') ? 'active' : '' }}"
+                           href="{{ route('admissions.payment-import.index') }}">
+                        <i class="bi bi-cash-coin text-success"></i> Bring Old Payments
+                    </a></li>
                 </ul>
             </div>
         </li>

@@ -34,6 +34,7 @@ use App\Http\Controllers\Institute\Admission\AdmissionController;
 use App\Http\Controllers\Institute\Admission\EnquiryController;
 use App\Http\Controllers\Institute\Admission\StudentBulkImportController;
 use App\Http\Controllers\Institute\Admission\LegacyReceiptImportController;
+use App\Http\Controllers\Institute\Admission\LegacyPaymentCheckController;
 use App\Http\Controllers\Institute\Fee\LegacyReceiptPrintController;
 use App\Http\Controllers\Institute\Admission\BulkImportApprovalController;
 use App\Http\Controllers\Institute\Admission\StudentPromoteController;
@@ -872,6 +873,17 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
         Route::get('/batch/{batch}',     [LegacyReceiptImportController::class, 'showBatch'])->name('batch.show');
         Route::get('/batch/{batch}/not-imported', [LegacyReceiptImportController::class, 'batchProblems'])->name('batch.problems');
         Route::delete('/batch/{batch}',  [LegacyReceiptImportController::class, 'destroyBatch'])->name('batch.destroy');
+    });
+
+    // Bring old payments in as REAL payments — step 1: upload the Excel and see a dry-run (writes nothing).
+    Route::prefix('admissions/payment-import')->name('admissions.payment-import.')->group(function () {
+        Route::get('/',                  [LegacyPaymentCheckController::class, 'index'])->name('index');
+        Route::post('/upload',           [LegacyPaymentCheckController::class, 'upload'])->middleware('throttle:20,1')->name('upload');
+        Route::get('/check/{token}',     [LegacyPaymentCheckController::class, 'show'])->name('check');
+        Route::get('/check/{token}/not-matched', [LegacyPaymentCheckController::class, 'problems'])->name('problems');
+        Route::post('/check/{token}/chunk', [LegacyPaymentCheckController::class, 'chunk'])->middleware('throttle:600,1,pay-import')->name('chunk');
+        Route::post('/check/{token}/apply', [LegacyPaymentCheckController::class, 'apply'])->middleware('throttle:600,1,pay-import')->name('apply');
+        Route::post('/check/{token}/undo',  [LegacyPaymentCheckController::class, 'undo'])->middleware('throttle:600,1,pay-import')->name('undo');
     });
 
     // Bulk Import Pending Review — fee-history approval for students created by Bulk

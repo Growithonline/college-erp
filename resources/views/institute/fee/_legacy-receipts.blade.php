@@ -4,7 +4,7 @@
     Needs: $student, $isStaff, $isCenter, $isPartner (set by the parent view).
 --}}
 @php
-    $_legacy = \App\Models\StudentLegacyReceipt::where('student_id', $student->id)
+    $_legacy = \App\Models\StudentLegacyReceipt::notConverted()->where('student_id', $student->id)
         ->where('institute_id', $student->institute_id)
         ->orderByDesc('receipt_date')->orderByDesc('id')->get();
     // Printing is offered to the institute admin and to staff only (center / partner portals can look, not print).

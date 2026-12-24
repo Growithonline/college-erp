@@ -261,7 +261,7 @@ class BulkImportApprovalController extends Controller
 
         // Receipts already imported from the old system for this student (record only) — shown
         // next to the periods so the reviewer can see what was actually paid before deciding the due.
-        $legacyBySession = \App\Models\StudentLegacyReceipt::where('student_id', $student->id)
+        $legacyBySession = \App\Models\StudentLegacyReceipt::notConverted()->where('student_id', $student->id)
             ->where('institute_id', $student->institute_id)
             ->selectRaw("COALESCE(session_name, 'Session not given') as session_name, COUNT(*) as receipts, SUM(paid_amount) as paid")
             ->groupBy('session_name')

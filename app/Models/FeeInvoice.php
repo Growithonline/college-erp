@@ -28,7 +28,7 @@ class FeeInvoice extends Model
         'payment_date', 'payment_datetime', 'remarks',
         'collected_by', 'collected_by_staff_id', 'collected_by_center_id', 'collected_by_partner_id',
         'is_cancelled', 'cancel_reason', 'cancelled_at', 'cancelled_by',
-        'remaining_due',
+        'remaining_due', 'import_batch', 'import_receipt_no',
         'approval_status', 'approved_by_staff_id', 'approved_at', 'approval_rejection_reason',
         'pending_settlement_data',
     ];

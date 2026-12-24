@@ -23,6 +23,19 @@ class StudentLegacyReceipt extends Model
         'raw'          => 'array',
     ];
 
+    // Hides receipts that were later brought in as real ERP payments (FeeInvoice.import_receipt_no), so
+    // the same receipt is never listed twice. A cancelled imported invoice shows the record again.
+    public function scopeNotConverted($query)
+    {
+        return $query->whereNotExists(function ($q) {
+            $q->selectRaw('1')->from('fee_invoices')
+                ->whereColumn('fee_invoices.institute_id', 'student_legacy_receipts.institute_id')
+                ->whereColumn('fee_invoices.student_id', 'student_legacy_receipts.student_id')
+                ->whereColumn('fee_invoices.import_receipt_no', 'student_legacy_receipts.receipt_no')
+                ->where('fee_invoices.is_cancelled', false);
+        });
+    }
+
     public function student()
     {
         return $this->belongsTo(Student::class);

@@ -51,7 +51,7 @@ class LegacyReceiptPrintController extends Controller
     public function all(Student $student)
     {
         $isStaff  = $this->authorizeStudent($student);
-        $receipts = StudentLegacyReceipt::where('student_id', $student->id)
+        $receipts = StudentLegacyReceipt::notConverted()->where('student_id', $student->id)
             ->where('institute_id', $student->institute_id)
             ->orderBy('receipt_date')->orderBy('id')
             ->get();
