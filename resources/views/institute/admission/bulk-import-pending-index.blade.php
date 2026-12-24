@@ -51,13 +51,61 @@
     </div>
 </div>
 
+<div class="modal fade" id="aaModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold" id="aaModalTitle"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="aaModalBody"></div>
+                <div id="aaReasonWrap" class="mt-3" style="display:none;">
+                    <label class="form-label small fw-semibold mb-1">Reason <span class="text-danger">*</span></label>
+                    <textarea id="aaReason" class="form-control" rows="2" maxlength="500" placeholder='e.g. "wrong file uploaded"'></textarea>
+                    <div class="invalid-feedback">Please enter a reason (at least 3 characters).</div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn" id="aaModalOk">Continue</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 (function () {
     const url = @json(route('admissions.bulk-import.pending.approve-all'));
     const csrf = @json(csrf_token());
     const btn = document.getElementById('aaBtn'), txt = document.getElementById('aaTxt'), prog = document.getElementById('aaProg');
+    // In-page confirm dialog (instead of the browser's own popup). Resolves {ok, reason}.
+    function ask({title, body, okText, okClass, needReason}) {
+        return new Promise(resolve => {
+            const el = document.getElementById('aaModal'), reason = document.getElementById('aaReason'), ok = document.getElementById('aaModalOk');
+            document.getElementById('aaModalTitle').innerHTML = title;
+            document.getElementById('aaModalBody').innerHTML = body;
+            document.getElementById('aaReasonWrap').style.display = needReason ? '' : 'none';
+            reason.value = ''; reason.classList.remove('is-invalid');
+            ok.textContent = okText; ok.className = 'btn ' + okClass;
+            const modal = bootstrap.Modal.getOrCreateInstance(el);
+            let decided = false;
+            const onOk = () => {
+                if (needReason && reason.value.trim().length < 3) { reason.classList.add('is-invalid'); reason.focus(); return; }
+                decided = true; modal.hide(); resolve({ok: true, reason: reason.value.trim()});
+            };
+            const onHidden = () => { ok.removeEventListener('click', onOk); if (!decided) resolve({ok: false}); };
+            ok.addEventListener('click', onOk);
+            el.addEventListener('hidden.bs.modal', onHidden, {once: true});
+            modal.show();
+        });
+    }
     btn.addEventListener('click', async function () {
-        if (!confirm('⚠ WARNING\n\nAll students with no previous semester will be approved with ZERO previous due.\nNo old due will be added to any student wallet, and this cannot be undone from this page.\n\nStudents who have previous semesters are NOT touched.\n\nDo you want to continue?')) return;
+        const a = await ask({
+            title: '<i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Approve all students?',
+            body: '<p class="mb-2">All students with <strong>no previous semester</strong> will be approved with <strong class="text-danger">ZERO previous due</strong>.</p><ul class="mb-0 small"><li>No old due will be added to any student wallet.</li><li>This cannot be undone from this page.</li><li>Students who have previous semesters are <strong>not touched</strong>.</li></ul>',
+            okText: 'Yes, approve all', okClass: 'btn-success'});
+        if (!a.ok) return;
         btn.disabled = true; prog.style.display = '';
         let after = 0, tries = 0, approved = 0, review = 0, failed = 0; const warn = [];
         while (true) {
@@ -83,9 +131,12 @@
     const rejUrl = @json(route('admissions.bulk-import.pending.reject-all'));
     const raBtn = document.getElementById('raBtn');
     raBtn.addEventListener('click', async function () {
-        if (!confirm('⚠ WARNING\n\nThis will REJECT EVERY pending student in this list (including ones with previous semesters) and mark them Cancelled.\nNothing is deleted, but they cannot be approved from here afterwards.\n\nContinue?')) return;
-        const reason = (prompt('Reason for rejecting all (required, e.g. "wrong file uploaded"):') || '').trim();
-        if (reason.length < 3) { alert('A reason of at least 3 characters is required. Nothing was changed.'); return; }
+        const r = await ask({
+            title: '<i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Reject all pending students?',
+            body: '<p class="mb-2">This will <strong class="text-danger">reject EVERY pending student</strong> in this list (including those with previous semesters) and mark them <strong>Cancelled</strong>.</p><p class="mb-0 small text-muted">Nothing is deleted, but they cannot be approved from here afterwards.</p>',
+            okText: 'Yes, reject all', okClass: 'btn-danger', needReason: true});
+        if (!r.ok) return;
+        const reason = r.reason;
         btn.disabled = true; raBtn.disabled = true; prog.style.display = '';
         let after = 0, tries = 0, rejected = 0, failed = 0;
         while (true) {
