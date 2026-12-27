@@ -145,6 +145,8 @@ html, body { height:100%; font-family:Arial,sans-serif; background:#f1f5f9; font
 .amount-big { font-size:14px; font-weight:800; }
 .amount-due { font-size:13px; font-weight:700; }
 .mode-chip { font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; }
+.lib-table { width:100%; border-collapse:collapse; margin:4px 0; font-size:8px; position:relative; }
+.lib-table th, .lib-table td { border:1px solid #000; padding:1px 4px; text-align:left; font-weight:700; color:#000; background:#fff; }
 
 /* Footer */
 .r-note { font-size:9px; font-weight:700; color:#000; font-style:italic; margin-top:3px; }
@@ -380,6 +382,16 @@ body.hide-institute .inst-name {
                 $grandBalance = isset($remainingDue)
                     ? (float) $remainingDue
                     : max(0, $grandTotalFee + $grandFine - $grandDisc - $grandPaid);
+
+                // Library books the student holds right now (not the ones held on the payment date).
+                $libraryBooks = \App\Models\Library\LibraryTransaction::with('copy.book')
+                    ->forInstitute($student->institute_id)
+                    ->where('current_status', 'issued')
+                    ->whereHas('member', fn($q) => $q->where('student_id', $student->id))
+                    ->orderBy('issued_on')
+                    ->get();
+                // The A4 copy has a fixed height, so only a few books are listed there.
+                $a4BookLimit = 3;
             @endphp
 
             {{-- ════ A4 VIEW ════ --}}
@@ -510,6 +522,25 @@ body.hide-institute .inst-name {
                     <div class="r-note">{{ $footNote }}</div>
                     @endif
 
+                    @if($libraryBooks->isNotEmpty())
+                    <table class="lib-table">
+                        <thead><tr><th>Library Books Issued ({{ $libraryBooks->count() }})</th><th>Acc. No</th><th>Issued</th><th>Due</th></tr></thead>
+                        <tbody>
+                            @foreach($libraryBooks->take($a4BookLimit) as $lt)
+                            <tr>
+                                <td class="lib-title">{{ \Illuminate\Support\Str::limit($lt->copy?->book?->title ?? 'Book', 30) }}</td>
+                                <td>{{ $lt->copy?->accession_no ?? '—' }}</td>
+                                <td>{{ $lt->issued_on?->format('d/m/y') ?? '—' }}</td>
+                                <td>{{ $lt->due_on?->format('d/m/y') ?? '—' }}</td>
+                            </tr>
+                            @endforeach
+                            @if($libraryBooks->count() > $a4BookLimit)
+                            <tr><td colspan="4">+ {{ $libraryBooks->count() - $a4BookLimit }} more book(s)</td></tr>
+                            @endif
+                        </tbody>
+                    </table>
+                    @endif
+
                     <div class="r-footer">
                         <div class="r-sign">Student Sign</div>
                         <div class="r-sign">Authorized Sign</div>
@@ -587,6 +618,16 @@ body.hide-institute .inst-name {
                     @endif
                     @else
                     <div style="text-align:center;font-size:9px;padding:3px 0 1px;">नोट - कृपया रसीद को सुरक्षित रखें।</div>
+                    @endif
+
+                    @if($libraryBooks->isNotEmpty())
+                    <div style="border-top:0.8px dashed #555;margin-top:3px;padding-top:2px;font-size:10px;font-weight:700;">Library Books Issued ({{ $libraryBooks->count() }})</div>
+                    @foreach($libraryBooks as $lt)
+                    <div style="font-size:9px;margin-bottom:2px;word-break:break-word;">
+                        {{ $lt->copy?->book?->title ?? 'Book' }} ({{ $lt->copy?->accession_no ?? '—' }})<br>
+                        Issued: {{ $lt->issued_on?->format('d/m/y') ?? '—' }} | Due: {{ $lt->due_on?->format('d/m/y') ?? '—' }}
+                    </div>
+                    @endforeach
                     @endif
 
                     <div style="text-align:center;font-size:9px;border-top:1.5px solid #000;margin-top:3px;padding-top:2px;">Fees once paid are non-refundable.</div>

@@ -63,7 +63,7 @@
                 <select name="course_part" class="form-select form-select-sm">
                     <option value="">-- Select Year --</option>
                     @if($selectedCourse)
-                        @for($i = 1; $i <= ($selectedCourse->duration ?? 3); $i++)
+                        @for($i = 1; $i <= $selectedCourse->durationInYears(); $i++)
                         <option value="{{ $i }}" {{ request('course_part') == $i ? 'selected' : '' }}>
                             Year {{ $i }}
                             @if($i == 1) (1st) @elseif($i == 2) (2nd) @elseif($i == 3) (3rd) @else ({{ $i }}th) @endif
@@ -79,10 +79,11 @@
 
             <div class="col-md-2">
                 <label class="form-label small fw-semibold mb-1">Semester</label>
-                <select name="semester" class="form-select form-select-sm">
+                <select name="semester" class="form-select form-select-sm"
+                        data-per-year="{{ $selectedCourse?->effectiveSemestersPerYear() ?? 2 }}">
                     <option value="">-- Select Sem --</option>
                     @foreach(($selectedCourse ? $selectedCourse->semesterOptions() : [0=>'Yearly (Once)',1=>'Sem 1',2=>'Sem 2']) as $val => $lbl)
-                    <option value="{{ $val }}" {{ request('semester') == $val ? 'selected' : '' }}>{{ $lbl }}</option>
+                    <option value="{{ $val }}" {{ request('semester') == $val ? 'selected' : '' }}>{{ $selectedCourse && $coursePart ? $selectedCourse->semesterLabelInYear($val, $coursePart) : $lbl }}</option>
                     @endforeach
                 </select>
             </div>
@@ -115,7 +116,7 @@
     <span>
         <strong>{{ $selectedCourse->name }}</strong> —
         Year {{ $coursePart }},
-        {{ $selectedCourse->semesterLabel($semester) }}
+        {{ $selectedCourse->semesterLabelInYear($semester, $coursePart) }}
         &nbsp;|&nbsp;
         Session: <strong>{{ $sessions->find($sessionId)?->name ?? '' }}</strong>
         &nbsp;|&nbsp;
@@ -154,7 +155,7 @@
                 <i class="bi bi-table me-2"></i>
                 Subject Fees — {{ $selectedCourse->name }},
                 Year {{ $coursePart }},
-                {{ $selectedCourse->semesterLabel($semester) }}
+                {{ $selectedCourse->semesterLabelInYear($semester, $coursePart) }}
             </span>
             <span class="badge bg-secondary">{{ $subjects->count() }} subjects</span>
         </div>
@@ -320,6 +321,18 @@
 
 @push('scripts')
 <script>
+// Renumber the semester options when the year changes (Year 2 => Sem 3, Sem 4). Values stay 1, 2.
+(function () {
+    const year = document.querySelector('#filterForm [name="course_part"]');
+    const sem  = document.querySelector('#filterForm [name="semester"]');
+    year.addEventListener('change', () => {
+        const offset = (Math.max(1, Number(year.value)) - 1) * Number(sem.dataset.perYear);
+        Array.from(sem.options).filter(o => Number(o.value) > 0).forEach(o => {
+            o.text = o.text.replace(/\d+$/, offset + Number(o.value));
+        });
+    });
+})();
+
 function updateRow(i) {
     const sf = parseFloat(document.getElementById('sf-' + i).value) || 0;
     const pf = parseFloat(document.getElementById('pf-' + i).value) || 0;

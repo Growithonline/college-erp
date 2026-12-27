@@ -123,6 +123,10 @@ table.hist tfoot td {
     $totalDiscount = $invoices->where('is_cancelled', false)->sum(fn($i) => (float) ($i->discount ?? 0));
     $overallDue    = $sessionBalances->sum(fn($sb) => (float) $sb->main_b < 0 ? abs((float) $sb->main_b) : 0);
 
+    // This print covers every session, so carried dues are already inside an earlier session's charge.
+    $chargeTotals  = \App\Services\WalletService::getSessionChargeTotals($student->id);
+    $sessionNames  = $sessionBalances->pluck('session.name', 'academic_session_id');
+
     $totalCharged  = $totalPaid + $overallDue;
     $runningDueMap = [];
     $rd = $totalCharged;
@@ -184,6 +188,15 @@ table.hist tfoot td {
     </div>
 
     <div class="summary-strip">
+        <div class="sum-box">
+            <div class="lbl">Total Fee Charged</div>
+            <div class="val">₹ {{ number_format($chargeTotals->sum('charged'), 2) }}</div>
+            @if($chargeTotals->count() > 1)
+                @foreach($chargeTotals->sortKeys() as $sessionId => $totals)
+                    <div class="lbl">{{ $sessionNames[$sessionId] ?? 'Session' }}: ₹ {{ number_format($totals['charged'], 2) }}</div>
+                @endforeach
+            @endif
+        </div>
         <div class="sum-box sum-paid"><div class="lbl">Total Paid</div><div class="val">₹ {{ number_format($totalPaid, 2) }}</div></div>
         @if($totalFine > 0)
         <div class="sum-box sum-fine"><div class="lbl">Total Fine</div><div class="val">₹ {{ number_format($totalFine, 2) }}</div></div>

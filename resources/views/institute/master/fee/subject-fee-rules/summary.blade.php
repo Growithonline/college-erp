@@ -70,9 +70,6 @@
                 <label class="form-label small fw-semibold mb-1">Year</label>
                 <select name="course_part" class="form-select form-select-sm">
                     <option value="">All Years</option>
-                    @for($i = 1; $i <= 6; $i++)
-                    <option value="{{ $i }}" {{ request('course_part') == $i ? 'selected' : '' }}>Year {{ $i }}</option>
-                    @endfor
                 </select>
             </div>
             <div class="col-md-2">
@@ -80,9 +77,6 @@
                 <select name="semester" class="form-select form-select-sm">
                     <option value="">All</option>
                     <option value="0" {{ request('semester')==='0' ? 'selected' : '' }}>Annual</option>
-                    @for($i = 1; $i <= 6; $i++)
-                    <option value="{{ $i }}" {{ request('semester') == $i ? 'selected' : '' }}>Sem {{ $i }}</option>
-                    @endfor
                 </select>
             </div>
             <div class="col-md-2">
@@ -142,7 +136,7 @@
                     </td>
                     <td>
                         @if($rule->semester == 0) <span class="badge bg-secondary">Annual</span>
-                        @else Sem {{ $rule->semester }}
+                        @else {{ $rule->course?->semesterLabelInYear($rule->semester, $rule->course_part) ?? 'Sem ' . $rule->semester }}
                         @endif
                     </td>
                     <td>
@@ -268,3 +262,46 @@ function openEditModal(ruleId, subjectFee, practicalFee, subjectName) {
 </script>
 
 @endsection
+
+@push('scripts')
+<script>
+// Year and Semester options follow the courses' real duration (narrowed by the chosen course / year).
+(function () {
+    const meta   = @json($courseMeta);
+    const course = document.querySelector('select[name="course_id"]');
+    const year   = document.querySelector('select[name="course_part"]');
+    const sem    = document.querySelector('select[name="semester"]');
+
+    const chosen = () => meta[course.value] ? [meta[course.value]] : Object.values(meta);
+
+    // Drops the numbered options (values above 0) and adds the given ones, keeping the selection if possible.
+    function refill(select, values, label, selected) {
+        Array.from(select.options).filter(o => Number(o.value) > 0).forEach(o => o.remove());
+        values.forEach(v => select.add(new Option(label + ' ' + v, v)));
+        if (values.includes(Number(selected))) select.value = selected;
+    }
+
+    function fillSemesters(selected) {
+        const list = chosen();
+        const numbers = new Set();
+        list.filter(c => c.perYear > 1).forEach(c => {
+            const first = year.value ? Number(year.value) : 1;
+            const last  = year.value ? Number(year.value) : c.years;
+            for (let n = (first - 1) * c.perYear + 1; n <= Math.min(last, c.years) * c.perYear; n++) numbers.add(n);
+        });
+        refill(sem, [...numbers].sort((a, b) => a - b), meta[course.value]?.label ?? 'Sem', selected);
+    }
+
+    function fillYears(selected) {
+        const years = Math.max(0, ...chosen().map(c => c.years));
+        refill(year, Array.from({ length: years }, (_, i) => i + 1), 'Year', selected);
+    }
+
+    course.addEventListener('change', () => { fillYears(year.value); fillSemesters(sem.value); });
+    year.addEventListener('change', () => fillSemesters(sem.value));
+
+    fillYears(@json(request('course_part')));
+    fillSemesters(@json(request('semester')));
+})();
+</script>
+@endpush

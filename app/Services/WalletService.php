@@ -2006,6 +2006,35 @@ class WalletService
         ];
     }
 
+    /**
+     * Net fee charged per session, read from the ledger: every entry except payments,
+     * discounts, refunds, advance transfers and library fines. Dues carried in from an
+     * earlier session are reported separately so that "All sessions" does not count them twice.
+     * A bulk-import due was never charged anywhere else, so it counts as a charge.
+     *
+     * @return Collection<int, array{charged: float, previous_due: float}> keyed by academic_session_id
+     */
+    public static function getSessionChargeTotals(int $studentId): Collection
+    {
+        $nonCharge = ['Fee paid', 'Fee cancelled', 'Discount granted', 'Discount reversed', 'Refund paid',
+            'Library ', 'Advance carried', 'Excess paid held',
+            'Promotion reversal: Advance carried', 'Promotion reversal: Excess paid held'];
+        $carried = ['Previous Due (', 'Promotion reversal: Previous Due (', 'Carried due correction: '];
+
+        return StudentTransaction::where('student_id', $studentId)
+            ->get(['academic_session_id', 'des', 'debit', 'credit'])
+            ->reject(fn($t) => \Illuminate\Support\Str::startsWith((string) $t->des, $nonCharge))
+            ->groupBy('academic_session_id')
+            ->map(function ($rows) use ($carried) {
+                [$previous, $charges] = $rows->partition(fn($t) =>
+                    \Illuminate\Support\Str::startsWith((string) $t->des, $carried)
+                    && !str_ends_with((string) $t->des, self::BULK_IMPORT_DUE_REMARK));
+                $net = fn($set) => round((float) $set->sum('debit') - (float) $set->sum('credit'), 2);
+
+                return ['charged' => $net($charges), 'previous_due' => $net($previous)];
+            });
+    }
+
     public static function createInstituteWallet(int $instituteId, int $sessionId): void
     {
         InstituteWallet::firstOrCreate(

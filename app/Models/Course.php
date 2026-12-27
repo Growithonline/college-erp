@@ -114,6 +114,22 @@ class Course extends Model
         return $partLabel . ' ' . $value;
     }
 
+    // Label for a semester stored relative to its year (1, 2), as subject fee rules are: Year 2 + 1 = "Sem 3".
+    public function semesterLabelInYear(int $relative, int $yearNumber): string
+    {
+        $offset = $relative > 0 ? max(0, $yearNumber - 1) * $this->effectiveSemestersPerYear() : 0;
+
+        return $this->semesterLabel($relative + $offset);
+    }
+
+    // Number of study years; a month-based duration is rounded up to whole years.
+    public function durationInYears(): int
+    {
+        $duration = (int) $this->duration;
+
+        return max(1, $this->duration_type === 'month' ? (int) ceil($duration / 12) : $duration);
+    }
+
     // Short-term courses (certificate/modular) have no semester promotion
     public function isShortTerm(): bool
     {

@@ -37,6 +37,15 @@
     $totalDiscount  = $invoices->where('is_cancelled', false)->sum(fn($i) => (float)($i->discount ?? 0));
     $overallDue     = $sessionBalances->sum(fn($sb) => (float)$sb->main_b < 0 ? abs((float)$sb->main_b) : 0);
 
+    // Fee charged for the selected session (or every session under "All"), from the ledger.
+    $chargeTotals = \App\Services\WalletService::getSessionChargeTotals($student->id);
+    if ($selectedSessionId) {
+        $chargeTotals = $chargeTotals->only($selectedSessionId);
+    }
+    $sessionCharged = $chargeTotals->sum('charged');
+    // Under "All" a carried due is already inside the earlier session's charge.
+    $previousDue    = $selectedSessionId ? $chargeTotals->sum('previous_due') : 0;
+
     // Running due per receipt: total_charged = total_paid + current_due
     $totalCharged = $totalPaid + $overallDue;
     $runningDueMap = [];
@@ -229,6 +238,13 @@
 
             {{-- Stats --}}
             <div class="d-flex gap-3 flex-shrink-0">
+                <div class="stat-chip">
+                    <span class="text-muted" style="font-size:10px;letter-spacing:.04em;font-weight:600;">TOTAL FEE CHARGED</span>
+                    <span class="mono fw-bold text-primary" style="font-size:17px;">₹ {{ number_format($sessionCharged) }}</span>
+                    @if($previousDue > 0)
+                        <span class="text-muted" style="font-size:11px;">+ ₹ {{ number_format($previousDue) }} previous due</span>
+                    @endif
+                </div>
                 <div class="stat-chip">
                     <span class="text-muted" style="font-size:10px;letter-spacing:.04em;font-weight:600;">TOTAL PAID</span>
                     <span class="mono fw-bold text-success" style="font-size:17px;">₹ {{ number_format($totalPaid) }}</span>

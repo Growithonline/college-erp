@@ -105,7 +105,7 @@ class SubjectFeeRuleController extends Controller
 
         $courses  = Course::where('institute_id', $instituteId)
             ->where('status', true)->orderBy('name')
-            ->get(['id', 'name', 'code']);
+            ->get(['id', 'name', 'code', 'duration', 'duration_type', 'structure_type', 'semesters_per_year']);
 
         $sessions = AcademicSession::where('institute_id', $instituteId)
             ->orderByDesc('is_active')->orderBy('name')->get();
@@ -119,7 +119,9 @@ class SubjectFeeRuleController extends Controller
         $rulesQuery = SubjectFeeRule::with(['subject', 'course', 'session'])
             ->where('institute_id',        $instituteId)
             ->where('academic_session_id', $sessionId)
-            ->where('is_active',           true);
+            ->where('is_active',           true)
+            // Rules with no subject fee and no practical fee are not listed.
+            ->where(fn($q) => $q->where('subject_fee', '>', 0)->orWhere('practical_fee', '>', 0));
 
         if ($request->filled('course_id')) {
             $rulesQuery->where('course_id', $request->integer('course_id'));
@@ -128,7 +130,25 @@ class SubjectFeeRuleController extends Controller
             $rulesQuery->where('course_part', $request->integer('course_part'));
         }
         if ($request->filled('semester')) {
-            $rulesQuery->where('semester', $request->integer('semester'));
+            $semester = $request->integer('semester');
+            if ($semester === 0) {
+                $rulesQuery->where('semester', 0);
+            } else {
+                // The filter takes the course-wide number (Sem 3); rules store year + 1 or 2.
+                $allCourses = Course::where('institute_id', $instituteId)->get();
+                $rulesQuery->where(function ($query) use ($allCourses, $semester) {
+                    $query->whereRaw('1 = 0');
+                    foreach ($allCourses as $course) {
+                        $perYear = $course->effectiveSemestersPerYear();
+                        if ($perYear <= 1) {
+                            continue;
+                        }
+                        $query->orWhere(fn($q) => $q->where('course_id', $course->id)
+                            ->where('course_part', intdiv($semester - 1, $perYear) + 1)
+                            ->where('semester', ($semester - 1) % $perYear + 1));
+                    }
+                });
+            }
         }
         if ($request->filled('student_type')) {
             $rulesQuery->where('student_type', $request->string('student_type')->toString());
@@ -160,7 +180,15 @@ class SubjectFeeRuleController extends Controller
             ->where('academic_session_id', $sessionId)->where('is_active', true)
             ->sum('practical_fee');
 
+        // Drives the Year / Semester filter options.
+        $courseMeta = $courses->mapWithKeys(fn($c) => [$c->id => [
+            'years'   => $c->durationInYears(),
+            'perYear' => $c->effectiveSemestersPerYear(),
+            'label'   => $c->structure_type === 'trimester' ? 'Trimester' : 'Sem',
+        ]]);
+
         return view('institute.master.fee.subject-fee-rules.summary', compact(
+            'courseMeta',
             'courses', 'sessions', 'allRules', 'sessionId', 'activeSession',
             'totalRules', 'totalSubjectFee', 'totalPracticalFee', 'editRule', 'perPage',
             'studentTypes'
