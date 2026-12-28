@@ -9,12 +9,13 @@ class ExpenseVendorWorkOrderTransaction extends Model
 {
     protected $fillable = [
         'expense_vendor_work_order_id', 'type', 'amount',
-        'balance_after', 'expense_id', 'note', 'created_by',
+        'balance_after', 'expense_id', 'note', 'created_by', 'is_settlement',
     ];
 
     protected $casts = [
         'amount'        => 'decimal:2',
         'balance_after' => 'decimal:2',
+        'is_settlement' => 'boolean',
     ];
 
     public function workOrder(): BelongsTo

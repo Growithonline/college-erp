@@ -27,31 +27,58 @@
             @endif
         </h4>
     </div>
-    <a href="{{ route('finance.wallet.expense-categories.sub.vendors.work-orders.index', [$expenseCategory, $sub, $vendor]) }}" class="btn btn-outline-secondary btn-sm">
-        <i class="bi bi-arrow-left me-1"></i> Back to Work Orders
-    </a>
+    <div class="d-flex gap-2">
+        @if($workOrder->remaining_amount > 0)
+        <button type="button" class="btn btn-warning btn-sm" data-bs-toggle="modal" data-bs-target="#settleModal{{ $workOrder->id }}">
+            <i class="bi bi-check2-circle me-1"></i> Settle Balance
+        </button>
+        @endif
+        <a href="{{ route('finance.wallet.expense-categories.sub.vendors.work-orders.index', [$expenseCategory, $sub, $vendor]) }}" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-arrow-left me-1"></i> Back to Work Orders
+        </a>
+    </div>
 </div>
 
+@foreach(['success' => 'success', 'error' => 'danger'] as $key => $style)
+    @if(session($key))
+    <div class="alert alert-{{ $style }} alert-dismissible fade show">
+        {{ session($key) }} <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+    @endif
+@endforeach
+
+@if($workOrder->remaining_amount > 0)
+    @include('institute.finance.wallet.work-orders._settle-modal', ['wo' => $workOrder])
+@endif
+
 <div class="row g-3 mb-4">
-    <div class="col-md-3">
+    <div class="col-md">
         <div class="card border-0 shadow-sm text-center py-3">
             <div class="text-muted small mb-1">Total Entries</div>
             <div class="fw-bold fs-5">{{ $totalEntries }}</div>
         </div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md">
         <div class="card border-0 shadow-sm text-center py-3">
             <div class="text-muted small mb-1">Total Budget (Credit)</div>
             <div class="fw-bold fs-5 text-success">₹{{ number_format($totalCredit, 2) }}</div>
         </div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md">
         <div class="card border-0 shadow-sm text-center py-3">
             <div class="text-muted small mb-1">Total Spent (Debit)</div>
-            <div class="fw-bold fs-5 text-danger">₹{{ number_format($totalDebit, 2) }}</div>
+            <div class="fw-bold fs-5 text-danger">₹{{ number_format($totalDebit - $totalSettled, 2) }}</div>
         </div>
     </div>
-    <div class="col-md-3">
+    @if($totalSettled > 0)
+    <div class="col-md">
+        <div class="card border-0 shadow-sm text-center py-3">
+            <div class="text-muted small mb-1">Settled (Unused)</div>
+            <div class="fw-bold fs-5 text-warning">₹{{ number_format($totalSettled, 2) }}</div>
+        </div>
+    </div>
+    @endif
+    <div class="col-md">
         <div class="card border-0 shadow-sm text-center py-3">
             <div class="text-muted small mb-1">Closing Balance</div>
             <div class="fw-bold fs-5 {{ $workOrder->isOverBudget() ? 'text-danger' : 'text-success' }}">

@@ -113,6 +113,27 @@ class ExpenseVendorWorkOrderController extends Controller
         return back()->with('success', 'Budget top-up added.');
     }
 
+    public function settle(Request $request, ExpenseCategoryL1 $expenseCategory, ExpenseCategoryL2 $sub, ExpenseVendor $vendor, ExpenseVendorWorkOrder $workOrder)
+    {
+        $this->authorizeVendor($expenseCategory, $sub, $vendor);
+        abort_if($workOrder->expense_vendor_id !== $vendor->id, 404);
+
+        $data = $request->validate([
+            'amount' => 'required|numeric|min:0.01',
+            'reason' => 'required|string|max:200',
+        ]);
+
+        if ($workOrder->hasPendingExpenses()) {
+            return back()->with('error', 'This work order has expenses pending approval. Approve or reject them before settling.');
+        }
+
+        if (!$workOrder->settle((float) $data['amount'], 'Balance settled: ' . $data['reason'], auth()->id())) {
+            return back()->with('error', 'The balance has changed. Please check it and settle again.');
+        }
+
+        return back()->with('success', 'Balance settled. Work order balance is now zero.');
+    }
+
     public function ledger(ExpenseCategoryL1 $expenseCategory, ExpenseCategoryL2 $sub, ExpenseVendor $vendor, ExpenseVendorWorkOrder $workOrder)
     {
         $this->authorizeVendor($expenseCategory, $sub, $vendor);
@@ -126,10 +147,11 @@ class ExpenseVendorWorkOrderController extends Controller
         $totalCredit  = (float) $transactions->where('type', 'credit')->sum('amount');
         $totalDebit   = (float) $transactions->where('type', 'debit')->sum('amount');
         $totalEntries = $transactions->count();
+        $totalSettled = (float) $transactions->where('is_settlement', true)->sum('amount');
 
         return view('institute.finance.wallet.work-orders.ledger', compact(
             'expenseCategory', 'sub', 'vendor', 'workOrder',
-            'transactions', 'totalCredit', 'totalDebit', 'totalEntries'
+            'transactions', 'totalCredit', 'totalDebit', 'totalEntries', 'totalSettled'
         ));
     }
 

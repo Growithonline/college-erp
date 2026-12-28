@@ -646,6 +646,7 @@ Route::middleware(['auth', 'policy.accepted'])->group(function () {
                         Route::get('/{workOrder}/edit', [ExpenseVendorWorkOrderController::class, 'edit'])->name('edit');
                         Route::put('/{workOrder}', [ExpenseVendorWorkOrderController::class, 'update'])->name('update');
                         Route::post('/{workOrder}/topup', [ExpenseVendorWorkOrderController::class, 'topup'])->name('topup');
+                        Route::post('/{workOrder}/settle', [ExpenseVendorWorkOrderController::class, 'settle'])->name('settle');
                         Route::get('/{workOrder}/ledger', [ExpenseVendorWorkOrderController::class, 'ledger'])->name('ledger');
                         Route::post('/{workOrder}/close', [ExpenseVendorWorkOrderController::class, 'close'])->name('close');
                     });

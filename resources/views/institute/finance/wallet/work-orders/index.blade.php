@@ -44,6 +44,7 @@
                     <th>Status</th>
                     <th class="text-end">Total Budget</th>
                     <th class="text-end">Total Spent</th>
+                    <th class="text-end">Settled (Unused)</th>
                     <th class="text-end">Remaining</th>
                     <th class="text-end">Actions</th>
                 </tr>
@@ -60,6 +61,7 @@
                     </td>
                     <td class="text-end">₹{{ number_format($wo->total_budget, 2) }}</td>
                     <td class="text-end">₹{{ number_format($wo->total_spent, 2) }}</td>
+                    <td class="text-end text-muted">{{ $wo->settledAmount() > 0 ? '₹' . number_format($wo->settledAmount(), 2) : '-' }}</td>
                     <td class="text-end">
                         @if($wo->isOverBudget())
                             <span class="text-danger fw-semibold">
@@ -85,6 +87,12 @@
                            class="btn btn-sm btn-outline-primary" title="Edit">
                             <i class="bi bi-pencil"></i>
                         </a>
+                        @if($wo->remaining_amount > 0)
+                        <button type="button" class="btn btn-sm btn-outline-warning" title="Settle Balance"
+                                data-bs-toggle="modal" data-bs-target="#settleModal{{ $wo->id }}">
+                            <i class="bi bi-check2-circle"></i>
+                        </button>
+                        @endif
                         @if($wo->status === 'open')
                         <form method="POST"
                               action="{{ route('finance.wallet.expense-categories.sub.vendors.work-orders.close', [$expenseCategory, $sub, $vendor, $wo]) }}"
@@ -95,6 +103,10 @@
                         @endif
                     </td>
                 </tr>
+
+                @if($wo->remaining_amount > 0)
+                    @include('institute.finance.wallet.work-orders._settle-modal')
+                @endif
 
                 {{-- Top-up modal --}}
                 @if($wo->status === 'open')
@@ -128,7 +140,7 @@
                 @endif
                 @empty
                 <tr>
-                    <td colspan="7" class="text-center text-muted py-4">
+                    <td colspan="8" class="text-center text-muted py-4">
                         No work orders yet.
                         <a href="{{ route('finance.wallet.expense-categories.sub.vendors.work-orders.create', [$expenseCategory, $sub, $vendor]) }}">Add the first work order.</a>
                     </td>
