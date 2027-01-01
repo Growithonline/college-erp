@@ -381,6 +381,49 @@ class StudentBulkImportController extends Controller
         $refSheet->getColumnDimension('A')->setAutoSize(true);
         $refSheet->getColumnDimension('B')->setAutoSize(true);
 
+        // Subjects reference — the exact names the Major / Minor Subject columns must use, per
+        // stream and year. "Auto-enrolled" subjects are added to the student automatically.
+        $subjSheet = $spreadsheet->createSheet()->setTitle('Subjects');
+        foreach (['Course Name', 'Stream Name', 'Year', 'Semesters of that year', 'Subject Name', 'Type in ERP', 'Auto-enrolled?'] as $i => $h) {
+            $subjSheet->setCellValue([$i + 1, 1], $h);
+        }
+        $subjSheet->getStyle('A1:G1')->applyFromArray([
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['argb' => 'FF1E293B']],
+            'font' => ['bold' => true, 'color' => ['argb' => 'FFFFFFFF']],
+        ]);
+        $streamMeta = [];
+        foreach ($courses as $course) {
+            foreach ($course->streams as $stream) {
+                $streamMeta[$stream->id] = [$course->name, $stream->name, max(1, $course->effectiveSemestersPerYear())];
+            }
+        }
+        $sRow2 = 2;
+        if ($streamMeta) {
+            $subjectRows = \Illuminate\Support\Facades\DB::table('course_stream_subjects as css')
+                ->join('subjects as s', 's.id', '=', 'css.subject_id')
+                ->whereIn('css.course_stream_id', array_keys($streamMeta))
+                ->where('css.is_active', true)
+                ->orderBy('css.course_stream_id')->orderBy('css.year_number')->orderBy('css.sort_order')->orderBy('s.name')
+                ->get(['css.course_stream_id', 'css.year_number', 'css.subject_role', 'css.is_chooseable', 's.name']);
+            foreach ($subjectRows as $r) {
+                [$cName, $stName, $spy] = $streamMeta[$r->course_stream_id];
+                $first = ($r->year_number - 1) * $spy + 1;
+                $sems  = $spy === 1 ? '—' : implode(', ', range($first, $first + $spy - 1));
+                $subjSheet->setCellValue("A{$sRow2}", $cName);
+                $subjSheet->setCellValue("B{$sRow2}", $stName);
+                $subjSheet->setCellValue("C{$sRow2}", (int) $r->year_number);
+                $subjSheet->setCellValueExplicit("D{$sRow2}", $sems, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                $subjSheet->setCellValueExplicit("E{$sRow2}", (string) $r->name, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                $subjSheet->setCellValue("F{$sRow2}", ucfirst((string) $r->subject_role));
+                $subjSheet->setCellValue("G{$sRow2}", $r->is_chooseable ? 'No — choose it' : 'Yes');
+                $sRow2++;
+            }
+        }
+        foreach (range('A', 'G') as $col) {
+            $subjSheet->getColumnDimension($col)->setAutoSize(true);
+        }
+        $subjSheet->freezePane('A2');
+
         // Centers & Partners sub-sheet
         if ($centers->isNotEmpty() || $partners->isNotEmpty()) {
             $srcSheet = $spreadsheet->createSheet()->setTitle('Sources');
@@ -433,8 +476,8 @@ class StudentBulkImportController extends Controller
             ['Scholarship Applied Date',    'Format: DD/MM/YYYY'],
             ['Student Status',              'Active / Passed Out / Detained / Transferred / Cancelled (default: Active). This is the status the student ends up with AFTER the fee-history review below is approved — see "Fee History Review" note. "Passed Out" specifically means the student COMPLETED the course, so it is only accepted when Semester equals the course\'s own LAST semester (e.g. Semester 6 for a 3-year/2-semester course) — a row claiming Passed Out at any earlier semester is rejected. Use Detained/Transferred/Cancelled instead for a student who left before finishing the course.'],
             ['Semester * (for non-Active)', 'For Detained/Transferred/Cancelled students, enter their LAST/final semester here — not a currently-ongoing one. For Passed Out, this MUST be the course\'s final semester (see Student Status above).'],
-            ['Major Subject',               'Optional. Must match a subject name available for that Course/Stream/Semester. Unmatched names are skipped, not blocked.'],
-            ['Minor Subjects',              'Optional. Comma-separated. Same matching rule as Major Subject. Compulsory subjects for that stream are auto-enrolled regardless of this column.'],
+            ['Major Subject',               'Optional. Copy the name EXACTLY from the "Subjects" sheet (same Course/Stream/Year). Unmatched names are skipped, not blocked.'],
+            ['Minor Subjects',              'Optional. For more than one minor subject, separate the names with a comma, e.g. Hindi, English (comma ONLY between two subjects — never inside a subject name). Copy names EXACTLY from the "Subjects" sheet. Subjects marked "Auto-enrolled = Yes" are added regardless of this column.'],
             ['',                            ''],
             ['IMPORTANT RULES',             ''],
             ['',                            '1. Columns marked with * are REQUIRED — a row missing these cannot be imported.'],
@@ -1013,7 +1056,7 @@ class StudentBulkImportController extends Controller
                 if (!isset($subjectLookupCache[$cacheKey])) {
                     $subjectLookupCache[$cacheKey] = [
                         'available'   => $streamObj->subjectsForYear($yearNumber)->get()
-                            ->mapWithKeys(fn($s) => [strtolower(trim($s->name)) => $s->id]),
+                            ->mapWithKeys(fn($s) => [strtolower(trim($s->name)) => ['id' => $s->id, 'role' => strtolower((string) $s->pivot->subject_role)]]),
                         'compulsory'  => $streamObj->compulsorySubjectsForYear($yearNumber)->get()
                             ->map(fn($s) => ['subject_id' => $s->id, 'subject_role' => $s->pivot->subject_role]),
                     ];
@@ -1022,9 +1065,15 @@ class StudentBulkImportController extends Controller
 
                 foreach (['major' => $majorSubjectsRaw, 'minor' => $minorSubjectsRaw] as $role => $rawList) {
                     foreach (array_filter(array_map('trim', explode(',', $rawList)), fn($v) => $v !== '') as $subjName) {
-                        $subjId = $subjectCacheEntry['available'][strtolower($subjName)] ?? null;
+                        $found  = $subjectCacheEntry['available'][strtolower($subjName)] ?? null;
+                        $subjId = $found['id'] ?? null;
                         if ($subjId) {
                             $subjectRoleRows[] = ['subject_id' => $subjId, 'subject_role' => $role, 'is_auto_included' => false];
+                            // The column decides the role (it is kept as typed) — only warn when it differs from
+                            // how the stream defines this subject. Never blocks the row.
+                            if (in_array($found['role'], ['major', 'minor'], true) && $found['role'] !== $role) {
+                                $softErrors[] = "Subject \"{$subjName}\" is a " . ucfirst($found['role']) . " subject in \"{$streamName}\" but was entered under " . ucfirst($role) . " — saved as " . ucfirst($role) . ", please check";
+                            }
                         } else {
                             $softErrors[] = ucfirst($role) . " Subject \"{$subjName}\" not found for \"{$streamName}\" Semester {$sem} — skipped";
                         }
